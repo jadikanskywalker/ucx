@@ -70,7 +70,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
     cstate->index_ext          = ep->dfa_rma_idx_ext[rkey_p->lac];
     cstate->eq                 = iface->tx_eq.evtq->eqn;
 
-    ret = cxi_cq_emit_c_state(iface->tx.cmdq, cstate);
+    ret = uct_cxi_iface_tx_cstate(iface, cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_atomic", ret);
         return UCS_ERR_NO_RESOURCE;
@@ -85,7 +85,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
         return UCS_ERR_NO_RESOURCE;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
     uct_cxi_ep_tx_commit(ep, iface);
     return UCS_OK;
 }

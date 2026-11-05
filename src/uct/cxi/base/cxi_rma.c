@@ -172,7 +172,7 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
     cstate.eq                 = iface->tx_eq.evtq->eqn;
     cstate.user_ptr           = uct_cxi_ep_short_user_ptr(ep);
 
-    ret = cxi_cq_emit_c_state(iface->tx.cmdq, &cstate);
+    ret = uct_cxi_iface_tx_cstate(iface, &cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_put_short", ret);
         return UCS_ERR_NO_RESOURCE;
@@ -187,7 +187,7 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
         return UCS_ERR_NO_RESOURCE;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
     uct_cxi_ep_tx_commit(ep, iface);
 
     UCT_TL_EP_STAT_OP(&ep->super, PUT, SHORT, length);

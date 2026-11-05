@@ -5,8 +5,8 @@
  * CXI UCT interface unit tests.
  *
  * Covers the Phase-2 iface implementation: iface_open (implicit via the
- * fixture), iface_query, get_device_address, get_address, event_fd_get,
- * and is_reachable_v2.
+ * fixture), iface_query, get_device_address, get_address, event_fd_get
+ * (unsupported), and is_reachable_v2.
  *
  * Hardware guard: uct_cxi_query_md_resources() returns an empty list when
  * SLINGSHOT_SVC_IDS is not set (single-node job or non-Slingshot system).
@@ -159,20 +159,27 @@ UCS_TEST_P(test_cxi_iface, get_address)
 }
 
 /**
- * Verify that uct_cxi_iface_event_fd_get returns a valid file descriptor
- * backed by the cxil wait object.
- *
- * The wait object fd is used for interrupt-driven progress via epoll.
- * A non-negative fd confirms the kernel successfully allocated the interrupt
- * resource.
+ * Event-driven progress is unsupported: the queues have no wait object, which
+ * would make the NIC raise an interrupt per event.
  */
-UCS_TEST_P(test_cxi_iface, event_fd_get)
+/** By default commands are written to the low-latency region when the NIC is
+ *  idle, and consumed events are acked in batches of 32. */
+UCS_TEST_P(test_cxi_iface, tx_ring_and_ack_defaults)
+{
+    uct_cxi_iface_t *iface = ucs_derived_of(get_entity().iface(),
+                                            uct_cxi_iface_t);
+
+    EXPECT_EQ(1u, iface->tx.ll_limit);
+    EXPECT_EQ(32u, iface->rx_eq.ack_batch);
+    EXPECT_EQ(32u, iface->tx_eq.ack_batch);
+}
+
+UCS_TEST_P(test_cxi_iface, event_fd_get_unsupported)
 {
     int         fd    = -1;
     uct_iface_h iface = get_entity().iface();
 
-    ASSERT_UCS_OK(uct_iface_event_fd_get(iface, &fd));
-    EXPECT_GE(fd, 0);
+    EXPECT_EQ(UCS_ERR_UNSUPPORTED, uct_iface_event_fd_get(iface, &fd));
 }
 
 /**
@@ -237,7 +244,11 @@ UCS_TEST_P(test_cxi_iface, eq_split_layout)
     EXPECT_GT(iface->rx_eq.num_events, 0u);
 
     EXPECT_GT(iface->tx_eq.num_events, UCT_CXI_TX_EQ_UNTRACKED);
-    EXPECT_EQ(iface->tx_eq.num_events - UCT_CXI_TX_EQ_UNTRACKED,
+    /* Consumed events hold their slots until acked, so the queue is deeper by
+     * the ack_batch - 1 of them than the sends it admits. */
+    EXPECT_GE(iface->tx_eq.ack_batch, 1u);
+    EXPECT_EQ(iface->tx_eq.num_events - UCT_CXI_TX_EQ_UNTRACKED -
+                      (iface->tx_eq.ack_batch - 1),
               iface->tx.max_inflight);
 
     EXPECT_FALSE(iface->tx_eq.grow.enabled) << "the TX queue never grows";
@@ -350,7 +361,7 @@ protected:
         modify_config("CXI_AM_RX_BUF_SIZE", "64k");
         modify_config("CXI_TAG_OVERFLOW_NUM_BUFS", "3");
         modify_config("CXI_TAG_OVERFLOW_BUF_SIZE", "1m");
-        modify_config("CXI_EQ_SIZE", "4096");
+        modify_config("CXI_RX_EQ_SIZE", "4096");
     }
 };
 
@@ -372,7 +383,7 @@ protected:
     {
         modify_config("CXI_AM_RX_NUM_BUFS", "2");
         modify_config("CXI_TAG_OVERFLOW_NUM_BUFS", "2");
-        modify_config("CXI_EQ_SIZE", "1024");
+        modify_config("CXI_RX_EQ_SIZE", "1024");
     }
 
     void init() override
@@ -457,8 +468,52 @@ UCS_TEST_P(test_cxi_iface_no_fc, same_sizes_as_with_flow_control)
     check_default_sizes();
 }
 
+/** LLRING_MODE=never and EQ_ACK_BATCH=1: doorbell for every send, every event
+ *  acked at once, and the TX queue exactly as deep as the sends it admits. */
+class test_cxi_iface_unbatched : public test_cxi_iface_sized {
+protected:
+    void configure() override
+    {
+        modify_config("CXI_LLRING_MODE", "never");
+        modify_config("CXI_EQ_ACK_BATCH", "1");
+    }
+};
+
+UCS_TEST_P(test_cxi_iface_unbatched, ring_and_ack)
+{
+    uct_cxi_iface_t *iface = cxi_iface();
+
+    EXPECT_EQ(0u, iface->tx.ll_limit);
+    EXPECT_EQ(1u, iface->rx_eq.ack_batch);
+    EXPECT_EQ(1u, iface->tx_eq.ack_batch);
+    EXPECT_EQ(iface->tx_eq.num_events - UCT_CXI_TX_EQ_UNTRACKED,
+              iface->tx.max_inflight);
+}
+
+/** LLRING_MODE=always, and an ack batch above what the RX queue has spare
+ *  slots for is clamped to them. */
+class test_cxi_iface_ll_always : public test_cxi_iface_sized {
+protected:
+    void configure() override
+    {
+        modify_config("CXI_LLRING_MODE", "always");
+        modify_config("CXI_EQ_ACK_BATCH", "100000");
+    }
+};
+
+UCS_TEST_P(test_cxi_iface_ll_always, ring_and_clamped_ack)
+{
+    uct_cxi_iface_t *iface = cxi_iface();
+
+    EXPECT_EQ((unsigned)UINT_MAX, iface->tx.ll_limit);
+    EXPECT_EQ((unsigned)UCT_CXI_EQ_SLACK, iface->rx_eq.ack_batch);
+    EXPECT_EQ((unsigned)UCT_CXI_EQ_SLACK, iface->tx_eq.ack_batch);
+}
+
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_iface, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_iface_sized, cxi)
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_iface_unbatched, cxi)
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_iface_ll_always, cxi)
 #ifndef UCT_CXI_DISABLE_FC
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_iface_16_senders, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_iface_explicit, cxi)

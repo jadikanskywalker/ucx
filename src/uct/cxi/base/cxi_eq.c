@@ -33,6 +33,7 @@ void uct_cxi_eq_configure(uct_cxi_eq_t *eq, const char *name,
     eq->name               = name;
     eq->num_events         = ucs_align_up(num_events, page_events);
     eq->max_poll           = ucs_max(config->eq_max_poll, 1u);
+    eq->ack_batch          = 1;
     eq->drain_pct          = config->eq_drain_pct;
     eq->reserved_slots_cfg = ucs_min(reserved_slots, eq->num_events / 2);
 
@@ -46,8 +47,7 @@ void uct_cxi_eq_configure(uct_cxi_eq_t *eq, const char *name,
 /* Allocate one event queue: mmap and pin its ring buffer and create the
  * hardware queue on it. The caller fills eq->num_events, reserved_slots_cfg and
  * grow.* first. */
-ucs_status_t uct_cxi_eq_init(uct_cxi_eq_t *eq, struct cxil_lni *lni,
-                             struct cxil_wait_obj *wait_obj)
+ucs_status_t uct_cxi_eq_init(uct_cxi_eq_t *eq, struct cxil_lni *lni)
 {
     size_t buf_len = (size_t)eq->num_events * UCT_CXI_EQ_ENTRY_SIZE;
     struct cxi_eq_attr eq_attr = {};
@@ -81,7 +81,9 @@ ucs_status_t uct_cxi_eq_init(uct_cxi_eq_t *eq, struct cxil_lni *lni,
         eq_attr.status_thresh_base  = eq->grow.thresh_pct;
         eq_attr.status_thresh_count = 1;
     }
-    ret = cxil_alloc_evtq(lni, eq->md, &eq_attr, wait_obj, NULL, &eq->evtq);
+    /* No wait object: nothing blocks on the queues (iface_event_arm is
+     * unsupported), and with one the NIC raises an interrupt per event. */
+    ret = cxil_alloc_evtq(lni, eq->md, &eq_attr, NULL, NULL, &eq->evtq);
     if (ret != 0) {
         ucs_error("cxi cxil_alloc_evtq failed: %s", strerror(-ret));
         goto err_unmap;

@@ -14,7 +14,7 @@
 #include <libcxi/libcxi.h>
 
 
-/* Default EQ depth (UCX_CXI_EQ_SIZE=-1) and the hardware event size. */
+/* Default EQ depth (UCX_CXI_RX_EQ_SIZE=-1) and the hardware event size. */
 #define UCT_CXI_EQ_NUM_EVENTS 1024U
 #define UCT_CXI_EQ_ENTRY_SIZE 64U /* sizeof(union c_event) */
 /* RX EQ slots beyond the credit windows: processed events hold their slots
@@ -33,6 +33,9 @@ typedef struct uct_cxi_eq {
     unsigned      num_events;
     /* Max events drained per progress call */
     unsigned      max_poll;
+    /* Events consumed since the last ack, and how many may pile up first */
+    unsigned      unacked;
+    unsigned      ack_batch;
 
     /* >0 while draining before PTEs are re-enabled; one per event processed */
     unsigned      need_to_drain;
@@ -63,8 +66,7 @@ void uct_cxi_eq_configure(uct_cxi_eq_t *eq, const char *name,
                           unsigned num_events, unsigned reserved_slots,
                           int grow_enabled,
                           const uct_cxi_iface_config_t *config);
-ucs_status_t uct_cxi_eq_init(uct_cxi_eq_t *eq, struct cxil_lni *lni,
-                             struct cxil_wait_obj *wait_obj);
+ucs_status_t uct_cxi_eq_init(uct_cxi_eq_t *eq, struct cxil_lni *lni);
 void uct_cxi_eq_cleanup(uct_cxi_eq_t *eq);
 void uct_cxi_eq_abort_resize(uct_cxi_eq_t *eq);
 void uct_cxi_iface_eq_grow_start(uct_cxi_iface_t *iface, uct_cxi_eq_t *eq);

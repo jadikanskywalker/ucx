@@ -128,6 +128,49 @@ uct_cxi_ep_tx_commit(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface)
     iface->tx.outstanding++;
 }
 
+/*
+ * Hand the emitted TX commands to the NIC: through the low-latency write region
+ * (cxi_cq_ll_ring) while fewer than tx.ll_limit sends are outstanding, else by
+ * doorbell with the NIC fetching them (cxi_cq_ring). The limit is set from
+ * LLRING_MODE at init: 0 never, 1 only when idle, UINT_MAX always. Call this
+ * before counting the send in tx.outstanding.
+ */
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_iface_tx_ring(uct_cxi_iface_t *iface)
+{
+    if (iface->tx.outstanding < iface->tx.ll_limit) {
+        cxi_cq_ll_ring(iface->tx.cmdq);
+    } else {
+        cxi_cq_ring(iface->tx.cmdq);
+    }
+}
+
+/*
+ * Emit \a cstate on the TX queue unless it equals the last one emitted there,
+ * which the NIC keeps for the IDC commands that follow. A c_state emitted but
+ * not yet rung still precedes the next command, so the cache stays valid when
+ * a later emit fails.
+ */
+static UCS_F_ALWAYS_INLINE int
+uct_cxi_iface_tx_cstate(uct_cxi_iface_t *iface,
+                        const struct c_cstate_cmd *cstate)
+{
+    int ret;
+
+    if (iface->tx.cstate_valid &&
+        (memcmp(&iface->tx.cstate, cstate, sizeof(*cstate)) == 0)) {
+        return 0;
+    }
+
+    ret = cxi_cq_emit_c_state(iface->tx.cmdq, cstate);
+    if (ucs_likely(ret == 0)) {
+        iface->tx.cstate       = *cstate;
+        iface->tx.cstate_valid = 1;
+    }
+
+    return ret;
+}
+
 /* Emit and ring a DMA command; UCS_ERR_NO_RESOURCE if the queue is full. */
 static UCS_F_ALWAYS_INLINE ucs_status_t
 uct_cxi_ep_dma_post(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
@@ -140,7 +183,7 @@ uct_cxi_ep_dma_post(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
         return UCS_ERR_NO_RESOURCE;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
     uct_cxi_ep_tx_commit(ep, iface);
     return UCS_OK;
 }
@@ -426,7 +469,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_idc_send(
     cstate.index_ext          = idx_ext;
     uct_cxi_idc_track_cstate(&cstate, iface);
 
-    ret = cxi_cq_emit_c_state(iface->tx.cmdq, &cstate);
+    ret = uct_cxi_iface_tx_cstate(iface, &cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, what, ret);
         return UCS_ERR_NO_RESOURCE;
@@ -443,7 +486,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_idc_send(
         return UCS_ERR_NO_RESOURCE;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
     uct_cxi_idc_track_commit(ep, iface);
     return UCS_OK;
 }

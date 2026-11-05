@@ -37,12 +37,35 @@
 #include <string.h>
 
 
+static const char *uct_cxi_llring_modes[] = {
+    [UCT_CXI_LLRING_NEVER]  = "never",
+    [UCT_CXI_LLRING_IDLE]   = "idle",
+    [UCT_CXI_LLRING_ALWAYS] = "always",
+    [UCT_CXI_LLRING_LAST]   = NULL
+};
+
 static ucs_config_field_t uct_cxi_iface_config_table[] = {
     {"", "", NULL, ucs_offsetof(uct_cxi_iface_config_t, super),
      UCS_CONFIG_TYPE_TABLE(uct_iface_config_table)},
 
     {"MAX_BCOPY", "8192", "Maximum payload size in bytes of a bcopy operation.",
      ucs_offsetof(uct_cxi_iface_config_t, max_bcopy), UCS_CONFIG_TYPE_MEMUNITS},
+
+    {"LLRING_MODE", "idle",
+     "How send commands reach the NIC:\n"
+     " - never  - ring the doorbell; the NIC fetches the commands over PCIe.\n"
+     " - idle   - write them to the NIC's low-latency region when no send is\n"
+     "            outstanding, else ring the doorbell.\n"
+     " - always - always write them to the low-latency region. Commands that\n"
+     "            do not fit it are still fetched by doorbell.",
+     ucs_offsetof(uct_cxi_iface_config_t, llring_mode),
+     UCS_CONFIG_TYPE_ENUM(uct_cxi_llring_modes)},
+
+    {"EQ_ACK_BATCH", "32",
+     "Acknowledge consumed RX and TX events to the NIC (an MMIO store) once\n"
+     "this many have accumulated, not after every poll that found one.\n"
+     "Clamped to the RX queue's spare slots.",
+     ucs_offsetof(uct_cxi_iface_config_t, eq_ack_batch), UCS_CONFIG_TYPE_UINT},
 
     UCT_IFACE_MPOOL_CONFIG_FIELDS("BCOPY_", 512, 256, 16mb, 2.0,
                                   "bcopy descriptor",
@@ -61,12 +84,12 @@ static ucs_config_field_t uct_cxi_iface_config_table[] = {
             "Raise together with BCOPY_MAX_BUFS for many "
             "busy endpoints."),
 
-    {"EQ_SIZE", "-1",
+    {"RX_EQ_SIZE", "-1",
      "RX event queue depth in events: incoming traffic and PTE state changes.\n"
      "-1 sizes it for FC_ACTIVE_SENDERS peers each using their full\n"
      "FC_MSG_WINDOW (a warning is logged if an explicit value is smaller).\n"
      "Rounded up to whole pages (64 events).",
-     ucs_offsetof(uct_cxi_iface_config_t, eq_size), UCS_CONFIG_TYPE_INT},
+     ucs_offsetof(uct_cxi_iface_config_t, rx_eq_size), UCS_CONFIG_TYPE_INT},
 
     {"TX_EQ_SIZE", "-1",
      "TX event queue depth: completions of commands this iface issued. -1\n"
@@ -589,7 +612,8 @@ static uct_iface_ops_t uct_cxi_iface_ops = {
     .iface_progress_enable    = uct_base_iface_progress_enable,
     .iface_progress_disable   = uct_base_iface_progress_disable,
     .iface_progress           = uct_cxi_iface_progress,
-    .iface_event_fd_get       = uct_cxi_iface_event_fd_get,
+    .iface_event_fd_get       = (uct_iface_event_fd_get_func_t)
+            ucs_empty_function_return_unsupported,
     .iface_event_arm          = (uct_iface_event_arm_func_t)
             ucs_empty_function_return_unsupported,
     .iface_close              = UCS_CLASS_DELETE_FUNC_NAME(uct_cxi_iface_t),
@@ -805,17 +829,17 @@ static unsigned uct_cxi_iface_rx_eq_events(const uct_cxi_iface_config_t *config,
                                       config->eq_reserved_slots +
                                       UCT_CXI_EQ_SLACK);
 
-    if (config->eq_size == UINT_MAX) {
+    if (config->rx_eq_size == UINT_MAX) {
         return needed;
     }
 
-    if (config->eq_size < needed) {
-        ucs_warn("cxi EQ_SIZE=%u is below the %u events that "
+    if (config->rx_eq_size < needed) {
+        ucs_warn("cxi RX_EQ_SIZE=%u is below the %u events that "
                  "FC_ACTIVE_SENDERS peers at their full window need: the "
                  "RX queue can fill under load",
-                 config->eq_size, needed);
+                 config->rx_eq_size, needed);
     }
-    return config->eq_size;
+    return config->rx_eq_size;
 }
 
 UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
@@ -884,6 +908,7 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
         unsigned tx_eq_cfg = config->tx_eq_size;
         unsigned op_cfg    = config->op_mp.max_bufs;
         unsigned desc_cfg  = config->bcopy_mp.max_bufs;
+        unsigned ack_batch;
 
         op_max_bufs   = (op_cfg == UINT_MAX) ?
                                   ucs_max(UCT_CXI_EQ_NUM_EVENTS / 2, 1u) :
@@ -908,36 +933,35 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
                      UCT_CXI_TX_EQ_UNTRACKED + 1);
             tx_eq_cfg = UCT_CXI_TX_EQ_UNTRACKED + 1;
         }
+        /* Consumed events hold their slots until acked, up to ack_batch - 1 of
+         * them: RX has UCT_CXI_EQ_SLACK for that, the TX queue grows by it. */
+        ack_batch = ucs_min(ucs_max(config->eq_ack_batch, 1u),
+                            UCT_CXI_EQ_SLACK);
         uct_cxi_eq_configure(&self->tx_eq, "tx",
-                             (tx_eq_cfg == UINT_MAX) ? UCT_CXI_EQ_NUM_EVENTS :
-                                                       tx_eq_cfg,
+                             ((tx_eq_cfg == UINT_MAX) ? UCT_CXI_EQ_NUM_EVENTS :
+                                                        tx_eq_cfg) +
+                                     ack_batch - 1,
                              0, 0, config);
+        self->rx_eq.ack_batch = ack_batch;
+        self->tx_eq.ack_batch = ack_batch;
 
         /* configure() may round the depth up; derive the cap from what the
          * queue actually holds. */
         self->tx.max_inflight = self->tx_eq.num_events -
-                                UCT_CXI_TX_EQ_UNTRACKED;
+                                UCT_CXI_TX_EQ_UNTRACKED - (ack_batch - 1);
     }
 
     self->eq_flap_limit  = config->eq_flap_limit;
     self->eq_flap_window = ucs_time_from_sec(config->eq_flap_window);
     memset(&self->am.fc, 0, sizeof(self->am.fc));
 
-    /* Wait object (epoll fd for event-driven progress). */
-    ret = cxil_alloc_wait_obj(lni, &self->wait_obj);
-    if (ret != 0) {
-        ucs_error("cxi cxil_alloc_wait_obj failed: %s", strerror(-ret));
-        status = UCS_ERR_IO_ERROR;
+    /* Steps 3-5: event queues (ring buffer, pinning, hardware queue). */
+    status = uct_cxi_eq_init(&self->rx_eq, lni);
+    if (status != UCS_OK) {
         goto err;
     }
 
-    /* Steps 3-5: event queues (ring buffer, pinning, hardware queue). */
-    status = uct_cxi_eq_init(&self->rx_eq, lni, self->wait_obj);
-    if (status != UCS_OK) {
-        goto err_destroy_wait_obj;
-    }
-
-    status = uct_cxi_eq_init(&self->tx_eq, lni, self->wait_obj);
+    status = uct_cxi_eq_init(&self->tx_eq, lni);
     if (status != UCS_OK) {
         goto err_cleanup_rx_eq;
     }
@@ -1024,7 +1048,19 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
 
     /* bcopy desc pool of DMA-registered bounce buffers: one chunk is
      * UCT_CXI_CMDQ_DEPTH descs (about 2 MB), capped at desc_max_bufs. */
-    self->tx.max_bcopy = config->max_bcopy;
+    self->tx.max_bcopy    = config->max_bcopy;
+    self->tx.cstate_valid = 0;
+    switch (config->llring_mode) {
+    case UCT_CXI_LLRING_NEVER:
+        self->tx.ll_limit = 0;
+        break;
+    case UCT_CXI_LLRING_IDLE:
+        self->tx.ll_limit = 1;
+        break;
+    default:
+        self->tx.ll_limit = UINT_MAX;
+        break;
+    }
     {
         uct_iface_mpool_config_t desc_mp_config = config->bcopy_mp;
         /*
@@ -1196,8 +1232,6 @@ err_cleanup_tx_eq:
     uct_cxi_eq_cleanup(&self->tx_eq);
 err_cleanup_rx_eq:
     uct_cxi_eq_cleanup(&self->rx_eq);
-err_destroy_wait_obj:
-    cxil_destroy_wait_obj(self->wait_obj);
 err:
     return status;
 }
@@ -1302,11 +1336,6 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
 
     uct_cxi_eq_cleanup(&self->tx_eq);
     uct_cxi_eq_cleanup(&self->rx_eq);
-
-    ret = cxil_destroy_wait_obj(self->wait_obj);
-    if (ret != 0) {
-        ucs_warn("cxi cxil_destroy_wait_obj failed: %s", strerror(-ret));
-    }
 
     ucs_debug("cxi iface close %p", self);
 }
@@ -2026,6 +2055,18 @@ uct_cxi_iface_handle_rx_event(uct_cxi_iface_t *iface,
 /* Each queue is drained for at most eq->max_poll events per call, so a flood
  * cannot keep the loop from the checks after it. */
 
+/* Acknowledge \a n consumed events to the NIC (an MMIO store) once ack_batch of
+ * them have piled up, and at once while the queue drains or resizes. */
+static UCS_F_ALWAYS_INLINE void uct_cxi_eq_ack(uct_cxi_eq_t *eq, unsigned n)
+{
+    eq->unacked += n;
+    if ((eq->unacked >= eq->ack_batch) || ucs_unlikely(eq->need_to_drain > 0) ||
+        ucs_unlikely(eq->grow.resizing)) {
+        cxi_eq_ack_events(eq->evtq);
+        eq->unacked = 0;
+    }
+}
+
 /* Poll the RX queue: events, then the drop, preemptive growth and ack
  * bookkeeping. */
 static UCS_F_ALWAYS_INLINE unsigned
@@ -2068,7 +2109,7 @@ uct_cxi_iface_poll_rx(uct_cxi_iface_t *iface)
     }
 
     if (n > 0) {
-        cxi_eq_ack_events(eq->evtq);
+        uct_cxi_eq_ack(eq, n);
     }
 
     return n;
@@ -2097,7 +2138,7 @@ uct_cxi_iface_poll_tx(uct_cxi_iface_t *iface)
     }
 
     if (n > 0) {
-        cxi_eq_ack_events(eq->evtq);
+        uct_cxi_eq_ack(eq, n);
     }
 
     return n;
@@ -2145,7 +2186,7 @@ uct_cxi_iface_poll_ctrl(uct_cxi_iface_t *iface)
     }
 
     if (n > 0) {
-        cxi_eq_ack_events(eq->evtq);
+        uct_cxi_eq_ack(eq, n);
     }
 
     return n;
@@ -2237,13 +2278,6 @@ int uct_cxi_iface_is_reachable_v2(const uct_iface_h tl_iface,
     return uct_iface_is_reachable_params_valid(
                    params, UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR) &&
            uct_iface_scope_is_reachable(tl_iface, params);
-}
-
-ucs_status_t uct_cxi_iface_event_fd_get(uct_iface_h tl_iface, int *fd_p)
-{
-    uct_cxi_iface_t *iface = ucs_derived_of(tl_iface, uct_cxi_iface_t);
-    *fd_p                  = cxil_get_wait_obj_fd(iface->wait_obj);
-    return UCS_OK;
 }
 
 UCT_TL_DEFINE_ENTRY(&uct_cxi_component, cxi, uct_cxi_query_devices,

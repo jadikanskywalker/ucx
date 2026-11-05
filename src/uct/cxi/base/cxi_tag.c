@@ -1302,7 +1302,7 @@ uct_cxi_unexp_start_read(uct_cxi_iface_t *iface, uct_cxi_unexp_report_t *e)
         return UCS_ERR_IO_ERROR;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
     return UCS_OK;
 }
 
@@ -1957,7 +1957,7 @@ uct_cxi_iface_issue_rdzv_get(uct_cxi_iface_t *iface, const union c_event *event,
         return UCS_ERR_NO_RESOURCE;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
     ucs_trace("cxi tag rdzv get sw slot %u remote_offset 0x%lx "
               "local_addr 0x%lx len %u",
               slot, (unsigned long)event->tgt_long.remote_offset,

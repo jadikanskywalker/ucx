@@ -114,7 +114,7 @@ ucs_status_t uct_cxi_ctrl_open(uct_cxi_iface_t *iface,
                                  ucs_max(config->ctrl_eq_size,
                                          2 * ctrl->max_inflight),
                          ctrl->max_inflight, 0, config);
-    status = uct_cxi_eq_init(&ctrl->eq, lni, iface->wait_obj);
+    status = uct_cxi_eq_init(&ctrl->eq, lni);
     if (status != UCS_OK) {
         return status;
     }

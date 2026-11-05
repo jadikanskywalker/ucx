@@ -108,6 +108,14 @@ typedef struct uct_cxi_iface_addr {
     uint32_t pid;
 } UCS_S_PACKED uct_cxi_iface_addr_t;
 
+/** How TX commands reach the NIC, see uct_cxi_iface_tx_ring(). */
+typedef enum {
+    UCT_CXI_LLRING_NEVER,
+    UCT_CXI_LLRING_IDLE,
+    UCT_CXI_LLRING_ALWAYS,
+    UCT_CXI_LLRING_LAST
+} uct_cxi_llring_mode_t;
+
 
 /**
  * CXI interface configuration.
@@ -120,6 +128,10 @@ typedef struct uct_cxi_iface_config {
     uct_iface_mpool_config_t op_mp;
     /* Max put/get bcopy payload */
     size_t                   max_bcopy;
+    /* Doorbell or low-latency write for TX commands */
+    uct_cxi_llring_mode_t    llring_mode;
+    /* Consumed events acknowledged to the NIC per batch */
+    unsigned                 eq_ack_batch;
     /* AM receive buffers, or UCS_ULUNITS_AUTO */
     unsigned long            am_rx_num_bufs;
     /* Size of each AM receive buffer, or UCS_MEMUNITS_AUTO */
@@ -127,7 +139,7 @@ typedef struct uct_cxi_iface_config {
     /* Max AM zcopy header + payload */
     size_t                   am_max_zcopy;
     /* RX EQ depth; -1: UCT_CXI_EQ_NUM_EVENTS */
-    unsigned                 eq_size;
+    unsigned                 rx_eq_size;
     /* TX EQ depth; -1: sized from the TX pool caps */
     unsigned                 tx_eq_size;
     /* Max events drained per progress call */
@@ -308,6 +320,13 @@ struct uct_cxi_iface {
         size_t        max_bcopy;
         /* In-flight sends, all EPs */
         unsigned      outstanding;
+        /* Commands are written to the low-latency region while fewer sends than
+         * this are outstanding; see uct_cxi_iface_tx_ring() */
+        unsigned      ll_limit;
+        /* The last c_state emitted, which the NIC keeps; see
+         * uct_cxi_iface_tx_cstate() */
+        int           cstate_valid;
+        struct c_cstate_cmd cstate;
 #ifndef UCT_CXI_DISABLE_FC
         /* Set by a send refused for lack of credits, for the pending dispatch
          * to read */
@@ -332,7 +351,6 @@ struct uct_cxi_iface {
     /* tx_eq holds the ACK/REPLY of tx.cmdq commands; rx_eq everything for our
      * PTEs, the only queue the network can fill and so the only one with
      * recovery and growth. */
-    struct cxil_wait_obj *wait_obj;
     uct_cxi_eq_t rx_eq;
     uct_cxi_eq_t tx_eq;
 
@@ -563,7 +581,6 @@ int uct_cxi_iface_is_reachable(uct_iface_h tl_iface,
                                const uct_iface_addr_t *iface_addr);
 int uct_cxi_iface_is_reachable_v2(const uct_iface_h tl_iface,
                                   const uct_iface_is_reachable_params_t *params);
-ucs_status_t uct_cxi_iface_event_fd_get(uct_iface_h tl_iface, int *fd_p);
 
 END_C_DECLS
 

@@ -253,7 +253,7 @@ ucs_status_t uct_cxi_ep_fence(uct_ep_h tl_ep, unsigned flags)
         return UCS_ERR_NO_RESOURCE;
     }
 
-    cxi_cq_ring(iface->tx.cmdq);
+    uct_cxi_iface_tx_ring(iface);
 
     UCT_TL_EP_STAT_FENCE(&ep->super);
     return UCS_OK;
