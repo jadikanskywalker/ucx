@@ -13,6 +13,7 @@
 #include <memory>
 
 extern "C" {
+#include <ucp/core/ucp_ep.inl>
 #include <ucp/core/ucp_rkey.h>
 #include <ucp/dt/datatype_iter.inl>
 #include <ucp/proto/proto.h>
@@ -851,6 +852,134 @@ UCS_TEST_P(test_ucp_proto, dt_iter_mem_reg)
         test_dt_iter_mem_reg(mem_type, buffer_size, md_map);
     }
 }
+
+/**
+ * Tag offload protocols write a posted receive in place, so the model charges
+ * the receiver a copy only for messages the hardware does not receive into the
+ * user buffer: those below UCX_TM_THRESH (matched in software) and below
+ * UCX_TM_MAX_BB_SIZE (received into a bounce buffer).
+ */
+class test_ucp_proto_tag_offload_perf : public test_ucp_proto {
+protected:
+    virtual void init() override
+    {
+        test_ucp_proto::init();
+        ucp_ep_config_t *ep_config = ucp_ep_config(sender().ep());
+        if (!ucp_ep_config_key_has_tag_lane(&ep_config->key)) {
+            UCS_TEST_SKIP_R("no tag offload lane");
+        }
+    }
+
+    /* Slope (s/byte) of the single-message cost of tag send protocol
+     * \a proto_name at \a size, from the default selection table */
+    double cost_slope(const char *proto_name, size_t size)
+    {
+        ucp_ep_h ep = sender().ep();
+        ucp_memory_info_t mem_info;
+        ucp_proto_select_param_t select_param;
+        const ucp_proto_select_elem_t *select_elem;
+        ucp_proto_init_elem_t *proto;
+        const ucp_proto_flat_perf_range_t *range;
+
+        ucp_memory_info_set_host(&mem_info);
+        ucp_proto_select_param_init(&select_param, UCP_OP_ID_TAG_SEND, 0, 0,
+                                    UCP_DATATYPE_CONTIG, &mem_info, 1);
+        select_elem = ucp_proto_select_lookup_slow(
+                worker(), &ucp_ep_config(ep)->proto_select, 1, ep->cfg_index,
+                UCP_WORKER_CFG_INDEX_NULL, &select_param);
+        if (select_elem == NULL) {
+            ADD_FAILURE() << "no tag send protocols";
+            return 0;
+        }
+
+        ucs_array_for_each(proto, &select_elem->proto_init.protocols) {
+            if (std::string(ucp_proto_id_field(proto->proto_id, name)) !=
+                proto_name) {
+                continue;
+            }
+
+            range = ucp_proto_flat_perf_find_lb(proto->flat_perf, size);
+            if ((range == NULL) || (size < range->start)) {
+                ADD_FAILURE() << proto_name << " has no cost at " << size;
+                return 0;
+            }
+
+            return range->value.m;
+        }
+
+        ADD_FAILURE() << proto_name << " is not a candidate";
+        return 0;
+    }
+
+    /* The smallest receive written in place */
+    size_t inplace_thresh()
+    {
+        return ucs_max(context()->config.ext.tm_thresh,
+                       context()->config.ext.tm_max_bb_size);
+    }
+
+    double copy_slope()
+    {
+        return 1.0 / context()->config.ext.bcopy_bw;
+    }
+
+    void check_receiver_copy_boundary()
+    {
+        size_t thresh = inplace_thresh();
+
+        /* The sender's copy of bcopy is in both costs; the receiver's is in
+         * the lower one only. */
+        double below = cost_slope("egr/offload/bcopy", thresh - 1);
+        double above = cost_slope("egr/offload/bcopy", thresh);
+        EXPECT_NEAR(copy_slope(), below - above, copy_slope() * 0.01)
+                << "in place from " << thresh;
+
+        /* Zero copy: the cost grows with the link only */
+        EXPECT_LT(cost_slope("egr/offload/zcopy", 4 * thresh),
+                  copy_slope() / 2);
+    }
+};
+
+UCS_TEST_P(test_ucp_proto_tag_offload_perf, receiver_copy_below_inplace_thresh)
+{
+    check_receiver_copy_boundary();
+}
+
+/* No software-matched receives, but small ones still use a bounce buffer */
+class test_ucp_proto_tag_offload_perf_thresh0 :
+        public test_ucp_proto_tag_offload_perf {
+public:
+    test_ucp_proto_tag_offload_perf_thresh0() {
+        modify_config("TM_THRESH", "0");
+    }
+};
+
+UCS_TEST_P(test_ucp_proto_tag_offload_perf_thresh0,
+           receiver_copy_below_inplace_thresh)
+{
+    check_receiver_copy_boundary();
+}
+
+/* Receives up to 2 KiB use a bounce buffer */
+class test_ucp_proto_tag_offload_perf_bb :
+        public test_ucp_proto_tag_offload_perf {
+public:
+    test_ucp_proto_tag_offload_perf_bb() {
+        modify_config("TM_MAX_BB_SIZE", "2k");
+    }
+};
+
+UCS_TEST_P(test_ucp_proto_tag_offload_perf_bb,
+           receiver_copy_below_inplace_thresh)
+{
+    ASSERT_EQ(2048u, inplace_thresh());
+    check_receiver_copy_boundary();
+}
+
+UCP_INSTANTIATE_TEST_CASE_TLS(test_ucp_proto_tag_offload_perf, cxi, "cxi")
+UCP_INSTANTIATE_TEST_CASE_TLS(test_ucp_proto_tag_offload_perf_thresh0, cxi,
+                              "cxi")
+UCP_INSTANTIATE_TEST_CASE_TLS(test_ucp_proto_tag_offload_perf_bb, cxi, "cxi")
 
 UCP_INSTANTIATE_TEST_CASE(test_ucp_proto)
 UCP_INSTANTIATE_TEST_CASE_TLS_GPU_AWARE(test_ucp_proto, shm_ipc,

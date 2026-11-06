@@ -423,8 +423,10 @@ ucp_proto_init_add_buffer_perf(const ucp_proto_common_init_params_t *params,
                                ucp_md_map_t reg_md_map, ucp_proto_perf_t *perf)
 {
     const ucp_proto_select_param_t *select_param = params->super.select_param;
+    ucp_context_h context = params->super.worker->context;
     ucs_memory_type_t buffer_mem_type;
     ucs_memory_type_t recv_mem_type;
+    size_t copy_end, inplace_thresh;
     uint32_t op_attr_mask;
     ucs_status_t status;
 
@@ -461,6 +463,7 @@ ucp_proto_init_add_buffer_perf(const ucp_proto_common_init_params_t *params,
         return UCS_OK;
     }
 
+    copy_end = range_end;
     if (params->flags & UCP_PROTO_COMMON_INIT_FLAG_RECV_ZCOPY) {
         /* Receiver has to register its buffer */
         status = ucp_proto_init_add_memreg_time(
@@ -469,6 +472,19 @@ ucp_proto_init_add_buffer_perf(const ucp_proto_common_init_params_t *params,
         if (status != UCS_OK) {
             return status;
         }
+
+        /* Only tag offload protocols get here (the others also set
+         * REMOTE_ACCESS). A receive is posted to the hardware with the user
+         * buffer, which is written in place, from tm_thresh bytes, and from
+         * tm_max_bb_size if that is larger; smaller ones are matched in
+         * software or land in a bounce buffer, so the receiver copies.
+         * Unexpected messages are not modeled. */
+        inplace_thresh = ucs_max(context->config.ext.tm_thresh,
+                                 context->config.ext.tm_max_bb_size);
+        if (range_start >= inplace_thresh) {
+            return UCS_OK;
+        }
+        copy_end = ucs_min(range_end, inplace_thresh - 1);
     }
 
     /* Receiver has to copy data.
@@ -478,7 +494,7 @@ ucp_proto_init_add_buffer_perf(const ucp_proto_common_init_params_t *params,
                             params->super.rkey_config_key->mem_type;
     status        = ucp_proto_init_add_buffer_copy_time(
             params->super.worker, "remote copy", UCS_MEMORY_TYPE_HOST,
-            recv_mem_type, UCT_EP_OP_PUT_SHORT, range_start, range_end, 0,
+            recv_mem_type, UCT_EP_OP_PUT_SHORT, range_start, copy_end, 0,
             perf);
 
     return status;
