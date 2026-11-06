@@ -158,10 +158,6 @@ UCS_TEST_P(test_cxi_iface, get_address)
     UCS_TEST_MESSAGE << "cxi iface addr: pid=" << addr->pid;
 }
 
-/**
- * Event-driven progress is unsupported: the queues have no wait object, which
- * would make the NIC raise an interrupt per event.
- */
 /** By default commands are written to the low-latency region when the NIC is
  *  idle, and consumed events are acked in batches of 32. */
 UCS_TEST_P(test_cxi_iface, tx_ring_and_ack_defaults)
@@ -174,6 +170,65 @@ UCS_TEST_P(test_cxi_iface, tx_ring_and_ack_defaults)
     EXPECT_EQ(32u, iface->tx_eq.ack_batch);
 }
 
+/**
+ * The cost UCP is given depends on the operation: two-sided operations cost the
+ * target, one-sided ones do not, zero-copy sends pay for their completion, the
+ * latency is the interface's for every operation, and an unspecified operation
+ * gets the interface-wide values.
+ */
+UCS_TEST_P(test_cxi_iface, estimate_perf_per_operation)
+{
+    const uint64_t mask = UCT_PERF_ATTR_FIELD_OPERATION |
+                          UCT_PERF_ATTR_FIELD_SEND_PRE_OVERHEAD |
+                          UCT_PERF_ATTR_FIELD_SEND_POST_OVERHEAD |
+                          UCT_PERF_ATTR_FIELD_RECV_OVERHEAD |
+                          UCT_PERF_ATTR_FIELD_BANDWIDTH |
+                          UCT_PERF_ATTR_FIELD_LATENCY;
+    uct_iface_h iface = get_entity().iface();
+    uct_perf_attr_t base, attr;
+
+    /* No operation: the interface-wide values (80 ns, 1.5 us, 25 GB/s) */
+    memset(&base, 0, sizeof(base));
+    base.field_mask = mask & ~UCT_PERF_ATTR_FIELD_OPERATION;
+    ASSERT_UCS_OK(uct_iface_estimate_perf(iface, &base));
+    EXPECT_GT(base.send_pre_overhead, 0.0);
+    EXPECT_GT(base.latency.c, 0.0);
+
+    for (int i = 0; i < UCT_EP_OP_LAST; ++i) {
+        uct_ep_operation_t op = static_cast<uct_ep_operation_t>(i);
+        int two_sided = (op == UCT_EP_OP_AM_SHORT)    ||
+                        (op == UCT_EP_OP_AM_BCOPY)    ||
+                        (op == UCT_EP_OP_AM_ZCOPY)    ||
+                        (op == UCT_EP_OP_EAGER_SHORT) ||
+                        (op == UCT_EP_OP_EAGER_BCOPY) ||
+                        (op == UCT_EP_OP_EAGER_ZCOPY) ||
+                        (op == UCT_EP_OP_RNDV_ZCOPY);
+        int zcopy     = uct_ep_op_is_zcopy(op)      ||
+                        (op == UCT_EP_OP_RNDV_ZCOPY) ||
+                        (op == UCT_EP_OP_ATOMIC_POST);
+
+        memset(&attr, 0, sizeof(attr));
+        attr.field_mask = mask;
+        attr.operation  = op;
+        ASSERT_UCS_OK(uct_iface_estimate_perf(iface, &attr));
+
+        /* Measured sender cost of one operation: 0.1 - 0.5 us */
+        EXPECT_GT(attr.send_pre_overhead + attr.send_post_overhead, 100e-9)
+                << "op " << i;
+        EXPECT_LT(attr.send_pre_overhead + attr.send_post_overhead, 500e-9)
+                << "op " << i;
+        EXPECT_EQ(zcopy, attr.send_post_overhead > 0) << "op " << i;
+        EXPECT_EQ(two_sided, attr.recv_overhead > 0) << "op " << i;
+        EXPECT_EQ(base.bandwidth.dedicated, attr.bandwidth.dedicated);
+
+        EXPECT_EQ(base.latency.c, attr.latency.c) << "op " << i;
+    }
+}
+
+/**
+ * Event-driven progress is unsupported: the queues have no wait object, which
+ * would make the NIC raise an interrupt per event.
+ */
 UCS_TEST_P(test_cxi_iface, event_fd_get_unsupported)
 {
     int         fd    = -1;

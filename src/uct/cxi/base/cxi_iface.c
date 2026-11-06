@@ -623,9 +623,71 @@ static uct_iface_ops_t uct_cxi_iface_ops = {
     .iface_is_reachable       = uct_cxi_iface_is_reachable
 };
 
+/* Per-operation cost UCP's protocol selection is given. Seconds. The send
+ * columns are the measured per-op cost of the sender (1 / message rate of
+ * ucx_perftest am_bw, put_bw and get_bw: 0.22-0.28 us); two-sided ops assume
+ * the same for the target, one-sided ones cost the target nothing. Ops not
+ * measured use the nearest one. The interface latency is not changed. */
+typedef struct {
+    double send_pre;
+    double send_post;
+    double recv;
+} uct_cxi_op_perf_t;
+
+static const uct_cxi_op_perf_t uct_cxi_op_perf[UCT_EP_OP_LAST] = {
+    [UCT_EP_OP_AM_SHORT]     = {220e-9, 0,     220e-9},
+    [UCT_EP_OP_AM_BCOPY]     = {245e-9, 0,     245e-9},
+    [UCT_EP_OP_AM_ZCOPY]     = {150e-9, 80e-9, 230e-9},
+    [UCT_EP_OP_PUT_SHORT]    = {230e-9, 0,     0},
+    [UCT_EP_OP_PUT_BCOPY]    = {230e-9, 0,     0},
+    [UCT_EP_OP_PUT_ZCOPY]    = {150e-9, 80e-9, 0},
+    [UCT_EP_OP_GET_SHORT]    = {280e-9, 0,     0},
+    [UCT_EP_OP_GET_BCOPY]    = {280e-9, 0,     0},
+    [UCT_EP_OP_GET_ZCOPY]    = {150e-9, 80e-9, 0},
+    [UCT_EP_OP_EAGER_SHORT]  = {220e-9, 0,     220e-9},
+    [UCT_EP_OP_EAGER_BCOPY]  = {245e-9, 0,     245e-9},
+    [UCT_EP_OP_EAGER_ZCOPY]  = {150e-9, 80e-9, 230e-9},
+    /* Hardware rendezvous: the receiver handles the matched Put, the NIC's Get
+     * reply and the bookkeeping events. Its latency stays the interface's: the
+     * blocking-send tables then keep it ahead of the software rendezvous, as
+     * osu_latency does (2 us lower); the throughput table ignores latency. */
+    [UCT_EP_OP_RNDV_ZCOPY]   = {150e-9, 80e-9, 800e-9},
+    [UCT_EP_OP_ATOMIC_POST]  = {150e-9, 80e-9, 0},
+    [UCT_EP_OP_ATOMIC_FETCH] = {150e-9, 80e-9, 0}
+};
+
+static ucs_status_t
+uct_cxi_iface_estimate_perf(uct_iface_h tl_iface, uct_perf_attr_t *perf_attr)
+{
+    uct_ep_operation_t op = UCT_ATTR_VALUE(PERF, perf_attr, operation,
+                                           OPERATION, UCT_EP_OP_LAST);
+    const uct_cxi_op_perf_t *op_perf;
+    ucs_status_t status;
+
+    status = uct_base_iface_estimate_perf(tl_iface, perf_attr);
+    if ((status != UCS_OK) || (op >= UCT_EP_OP_LAST)) {
+        return status;
+    }
+
+    op_perf = &uct_cxi_op_perf[op];
+    if (perf_attr->field_mask & UCT_PERF_ATTR_FIELD_SEND_PRE_OVERHEAD) {
+        perf_attr->send_pre_overhead = op_perf->send_pre;
+    }
+
+    if (perf_attr->field_mask & UCT_PERF_ATTR_FIELD_SEND_POST_OVERHEAD) {
+        perf_attr->send_post_overhead = op_perf->send_post;
+    }
+
+    if (perf_attr->field_mask & UCT_PERF_ATTR_FIELD_RECV_OVERHEAD) {
+        perf_attr->recv_overhead = op_perf->recv;
+    }
+
+    return UCS_OK;
+}
+
 static uct_iface_internal_ops_t uct_cxi_iface_internal_ops = {
     .iface_query_v2      = uct_iface_base_query_v2,
-    .iface_estimate_perf = uct_base_iface_estimate_perf,
+    .iface_estimate_perf = uct_cxi_iface_estimate_perf,
     .iface_vfs_refresh   = (uct_iface_vfs_refresh_func_t)ucs_empty_function,
     .ep_query = (uct_ep_query_func_t)ucs_empty_function_return_unsupported,
     .ep_invalidate         = (uct_ep_invalidate_func_t)
