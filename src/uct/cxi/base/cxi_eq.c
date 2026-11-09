@@ -75,6 +75,9 @@ ucs_status_t uct_cxi_eq_init(uct_cxi_eq_t *eq, struct cxil_lni *lni)
     eq_attr.queue_len      = buf_len;
     eq_attr.reserved_slots = eq->reserved_slots_cfg;
     eq->reserved_slots     = eq->reserved_slots_cfg;
+    /* The NIC holds a combined event until its buffer fills or expires, which
+     * delays every completion we wait on by ~0.5 us. */
+    eq_attr.flags          = CXI_EQ_EC_DISABLE;
     /* One hardware fill-percentage threshold (EQ_DYNAMIC_GROWTH); count 0
      * when disabled costs nothing. */
     if (eq->grow.enabled) {
