@@ -303,12 +303,22 @@ UCS_TEST_P(test_cxi_iface, eq_split_layout)
      * the ack_batch - 1 of them than the sends it admits. */
     EXPECT_GE(iface->tx_eq.ack_batch, 1u);
     EXPECT_EQ(iface->tx_eq.num_events - UCT_CXI_TX_EQ_UNTRACKED -
-                      (iface->tx_eq.ack_batch - 1),
+                      UCT_CXI_TX_EQ_CTRL_SLOTS - (iface->tx_eq.ack_batch - 1),
               iface->tx.max_inflight);
 
     EXPECT_FALSE(iface->tx_eq.grow.enabled) << "the TX queue never grows";
     EXPECT_EQ(0u, iface->tx_eq.reserved_slots)
             << "no incoming traffic targets the TX queue";
+
+#ifndef UCT_CXI_DISABLE_FC
+    /* The control queue holds arrivals only: nothing reserved, nothing grown,
+     * and its sends complete on the TX queue. */
+    if (iface->ctrl.enabled) {
+        EXPECT_FALSE(iface->ctrl.eq.grow.enabled);
+        EXPECT_EQ(0u, iface->ctrl.eq.reserved_slots);
+        EXPECT_EQ(UCT_CXI_CTRL_EQ_NUM_EVENTS, iface->ctrl.eq.num_events);
+    }
+#endif
 }
 
 
@@ -541,7 +551,8 @@ UCS_TEST_P(test_cxi_iface_unbatched, ring_and_ack)
     EXPECT_EQ(0u, iface->tx.ll_limit);
     EXPECT_EQ(1u, iface->rx_eq.ack_batch);
     EXPECT_EQ(1u, iface->tx_eq.ack_batch);
-    EXPECT_EQ(iface->tx_eq.num_events - UCT_CXI_TX_EQ_UNTRACKED,
+    EXPECT_EQ(iface->tx_eq.num_events - UCT_CXI_TX_EQ_UNTRACKED -
+                      UCT_CXI_TX_EQ_CTRL_SLOTS,
               iface->tx.max_inflight);
 }
 

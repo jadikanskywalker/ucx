@@ -194,13 +194,15 @@ uct_cxi_ep_dma_post(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
  *     RMA/AMO);
  *   - the TX queue has no slot for another completion: each counted send
  *     yields one event, so tx.max_inflight keeps the queue from overflowing.
+ *     The slots reserved for control messages are not counted.
  */
 static UCS_F_ALWAYS_INLINE int
 uct_cxi_iface_tx_blocked(const uct_cxi_iface_t *iface,
                          const uct_cxi_pte_fc_t *pte_fc)
 {
     return ucs_unlikely(((pte_fc != NULL) && pte_fc->exhausted) ||
-                        (iface->tx.outstanding >= iface->tx.max_inflight));
+                        (iface->tx.outstanding - iface->tx.ctrl_used >=
+                         iface->tx.max_inflight));
 }
 
 /*
@@ -217,6 +219,10 @@ uct_cxi_iface_tx_blocked(const uct_cxi_iface_t *iface,
 
 /* Set in the user_ptr of a tracked short charged to the tag class. */
 #define UCT_CXI_USER_PTR_TAG 4ULL
+
+/* Set in the user_ptr of a control message: the address of its request. Sends
+ * with a send op have neither this bit nor UCT_CXI_USER_PTR_SHORT. */
+#define UCT_CXI_USER_PTR_CTRL 2ULL
 
 #define UCT_CXI_USER_PTR_UNITS_SHIFT 56
 #define UCT_CXI_USER_PTR_UNITS_MASK  0x7fULL

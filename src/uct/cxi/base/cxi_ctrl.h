@@ -13,11 +13,9 @@
 #include <ucs/sys/compiler_def.h>
 
 
-/* Control channel: messages in flight, command queue depth (two commands per
- * message) and default EQ depth. */
+/* Control channel: messages in flight and default depth of its arrival EQ. */
 #define UCT_CXI_CTRL_MAX_INFLIGHT  64U
-#define UCT_CXI_CTRL_CMDQ_DEPTH    256U
-#define UCT_CXI_CTRL_EQ_NUM_EVENTS 256U
+#define UCT_CXI_CTRL_EQ_NUM_EVENTS 64U
 
 /* Messages with another version are ignored (the handshake then times out). */
 #define UCT_CXI_CTRL_VERSION 2u
@@ -37,6 +35,7 @@
  *                     UCT_CXI_FC_WINDOW_GRAIN units
  *               GRANT: [63:32] event slots processed, [31:0] Active Message
  *                     buffer space processed (the whole counters)
+ *               PROBE: 0
  *
  * The epoch is random per interface instance; the echo lets a requester
  * discard a CREP meant for a previous incarnation of itself.
@@ -45,7 +44,9 @@ enum {
     UCT_CXI_CTRL_CREQ  = 1,
     UCT_CXI_CTRL_CREP  = 2,
     /* Cumulative credits processed so far */
-    UCT_CXI_CTRL_GRANT = 3
+    UCT_CXI_CTRL_GRANT = 3,
+    /* A sender has waited long for credits: send the GRANT again */
+    UCT_CXI_CTRL_PROBE = 4
 };
 
 /* The CREP's grant, in header_data (see the layout above). */
@@ -68,32 +69,37 @@ enum {
      ((uint64_t)((_epoch24)&0xffffff) << 32) | (uint64_t)(_echo))
 
 /**
- * A control message in flight. Fire-and-forget: its completion only matters
- * for PTLTE_NOT_FOUND on a CREQ (peer has no control channel) and for a GRANT.
+ * A control message in flight, its address (tagged with UCT_CXI_USER_PTR_CTRL)
+ * the user_ptr of its completion on the TX queue. Fire-and-forget: the
+ * completion only matters for PTLTE_NOT_FOUND on a CREQ (peer has no control
+ * channel) and for a GRANT.
  */
 typedef struct uct_cxi_ctrl_req {
     uct_cxi_peer_t *peer;
-    /* UCT_CXI_CTRL_CREQ, _CREP or _GRANT */
+    /* UCT_CXI_CTRL_CREQ, _CREP, _GRANT or _PROBE */
     unsigned       type;
+    /* Holds one of the UCT_CXI_TX_EQ_CTRL_SLOTS credits (tx.ctrl_used) */
+    uint8_t        credited;
     /* GRANT: cumulative values sent, recorded as delivered on its ACK */
     uint32_t       grant_slots;
     uint32_t       grant_units[UCT_CXI_FC_NUM_CLASSES];
 } uct_cxi_ctrl_req_t;
 
 /**
- * The control channel (cxi_ctrl.c): its own PTE, event queue and command queue.
+ * The control channel (cxi_ctrl.c): a PTE and the event queue of its arrivals,
+ * which may overflow (see cxi_fc.h). Its sends go out on the TX command queue
+ * and complete on the TX event queue, in slots of their own.
  */
 typedef struct uct_cxi_ctrl {
     /* Opened (FC_ENABLE) */
     int                 enabled;
     uct_cxi_eq_t        eq;
-    struct cxi_cq       *cmdq;
     struct cxil_pte     *pte;
     struct cxil_pte_map *pte_map;
     /* uct_cxi_ctrl_req_t */
     ucs_mpool_t         req_pool;
     unsigned            outstanding;
-    /* One reserved EQ slot per message */
+    /* Cap on messages in flight (the request pool) */
     unsigned            max_inflight;
 } uct_cxi_ctrl_t;
 
@@ -105,8 +111,10 @@ ucs_status_t uct_cxi_ctrl_open(uct_cxi_iface_t *iface,
 void uct_cxi_ctrl_close(uct_cxi_iface_t *iface);
 
 /**
- * Send a control message to \a peer; UCS_ERR_NO_RESOURCE if the channel is
- * full. \a grant_slots and \a grant_units are what a GRANT carries.
+ * Send a control message to \a peer; UCS_ERR_NO_RESOURCE if there is no TX
+ * slot for it. It takes one of the slots reserved for control messages if one is
+ * free, else a regular one like any send. \a grant_slots and \a grant_units are
+ * what a GRANT carries.
  */
 ucs_status_t uct_cxi_ctrl_send(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer,
                                unsigned type, uint64_t match_bits,

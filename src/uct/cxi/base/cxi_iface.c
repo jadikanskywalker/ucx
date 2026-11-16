@@ -249,10 +249,10 @@ static ucs_config_field_t uct_cxi_iface_config_table[] = {
 
 #ifndef UCT_CXI_DISABLE_FC
     {"CTRL_EQ_SIZE", "-1",
-     "Control event queue depth in events: handshake and credit messages, and\n"
-     "the completions of those sent. -1 resolves to 256. A message arriving\n"
-     "with no free slot is refused and resent. Rounded up to whole pages\n"
-     "(64 events).",
+     "Control event queue depth in events: the handshake and credit messages\n"
+     "that arrive. -1 resolves to 64. One arriving with no free slot is lost\n"
+     "and recovered by resending (the handshake) or by the next credit grant.\n"
+     "Rounded up to whole pages (64 events).",
      ucs_offsetof(uct_cxi_iface_config_t, ctrl_eq_size), UCS_CONFIG_TYPE_INT},
 
     {"FC_ENABLE", "y",
@@ -996,13 +996,14 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
             tx_eq_cfg = UCT_CXI_TX_EQ_UNTRACKED + 1;
         }
         /* Consumed events hold their slots until acked, up to ack_batch - 1 of
-         * them: RX has UCT_CXI_EQ_SLACK for that, the TX queue grows by it. */
+         * them: RX has UCT_CXI_EQ_SLACK for that, the TX queue grows by it. It
+         * also grows by the slots reserved for control messages. */
         ack_batch = ucs_min(ucs_max(config->eq_ack_batch, 1u),
                             UCT_CXI_EQ_SLACK);
         uct_cxi_eq_configure(&self->tx_eq, "tx",
                              ((tx_eq_cfg == UINT_MAX) ? UCT_CXI_EQ_NUM_EVENTS :
                                                         tx_eq_cfg) +
-                                     ack_batch - 1,
+                                     ack_batch - 1 + UCT_CXI_TX_EQ_CTRL_SLOTS,
                              0, 0, config);
         self->rx_eq.ack_batch = ack_batch;
         self->tx_eq.ack_batch = ack_batch;
@@ -1010,7 +1011,8 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
         /* configure() may round the depth up; derive the cap from what the
          * queue actually holds. */
         self->tx.max_inflight = self->tx_eq.num_events -
-                                UCT_CXI_TX_EQ_UNTRACKED - (ack_batch - 1);
+                                UCT_CXI_TX_EQ_UNTRACKED -
+                                UCT_CXI_TX_EQ_CTRL_SLOTS - (ack_batch - 1);
     }
 
     self->eq_flap_limit  = config->eq_flap_limit;
@@ -1088,6 +1090,7 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
      * ops exceed the EQ depth.
      */
     self->tx.outstanding = 0;
+    self->tx.ctrl_used   = 0;
 #ifndef UCT_CXI_DISABLE_FC
     self->tx.credit_block = 0;
 #endif
@@ -1881,6 +1884,15 @@ uct_cxi_iface_handle_tx_event(uct_cxi_iface_t *iface,
                                              UCT_CXI_USER_PTR_UNITS_SHIFT) &
                                             UCT_CXI_USER_PTR_UNITS_MASK));
         uct_cxi_iface_ep_release(iface, ep);
+#ifndef UCT_CXI_DISABLE_FC
+    } else if (user_ptr & UCT_CXI_USER_PTR_CTRL) {
+        /* A control message, tracked by its request. */
+        uct_cxi_iface_ctrl_tx_done(
+                iface,
+                (uct_cxi_ctrl_req_t*)(uintptr_t)(user_ptr &
+                                                 ~UCT_CXI_USER_PTR_CTRL),
+                event);
+#endif
     } else {
         uct_cxi_send_op_t *op = (uct_cxi_send_op_t*)(uintptr_t)user_ptr;
         uct_cxi_ep_t *ep      = op->ep;
@@ -2208,8 +2220,8 @@ uct_cxi_iface_poll_tx(uct_cxi_iface_t *iface)
 
 #ifndef UCT_CXI_DISABLE_FC
 /*
- * Control: PTE arrivals and control send completions. Never grown or disabled:
- * a message with no room is refused.
+ * Control: PTE arrivals. Never grown or disabled: a message that finds the
+ * queue full is lost. The completions of control sends are on the TX queue.
  */
 static UCS_F_ALWAYS_INLINE void
 uct_cxi_iface_handle_ctrl_event(uct_cxi_iface_t *iface,
@@ -2217,11 +2229,6 @@ uct_cxi_iface_handle_ctrl_event(uct_cxi_iface_t *iface,
 {
     if (ucs_likely(event->hdr.event_type == C_EVENT_PUT)) {
         uct_cxi_iface_handle_ctrl_msg(iface, event);
-    } else if (event->hdr.event_type == C_EVENT_ACK) {
-        uct_cxi_iface_ctrl_tx_done(iface,
-                                   (uct_cxi_ctrl_req_t*)(uintptr_t)
-                                           event->init_short.user_ptr,
-                                   event);
     } else {
         uct_cxi_iface_event_unhandled(&iface->ctrl.eq, event);
     }
@@ -2243,10 +2250,8 @@ uct_cxi_iface_poll_ctrl(uct_cxi_iface_t *iface)
         uct_cxi_iface_handle_ctrl_event(iface, event);
     }
 
-    if (ucs_unlikely(cxi_eq_get_drops(eq->evtq))) {
-        uct_cxi_iface_eq_drops(iface, eq);
-    }
-
+    /* Drops are not checked: a lost CREQ is resent, a lost CREP is answered
+     * again by the resent CREQ, and a GRANT is superseded by the next one. */
     if (n > 0) {
         uct_cxi_eq_ack(eq, n);
     }

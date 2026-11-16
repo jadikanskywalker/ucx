@@ -221,6 +221,113 @@ UCS_TEST_P(test_cxi_fc, handshake_resends_until_answered)
 }
 
 /**
+ * The control queue of the smallest size, offered more messages than it holds
+ * while its owner is not reading it. Messages that find it full may be lost:
+ * the handshake and the credit grants recover from that by themselves. What
+ * must not happen is anything stalling because of it, such as a send whose
+ * completion never comes (it would occupy the control channel for good: the
+ * completions are on the TX queue, which cannot overflow) or a handshake that
+ * never finishes.
+ */
+class test_cxi_fc_ctrl_eq : public test_cxi_fc {
+public:
+    void init() override
+    {
+        modify_config("CXI_CTRL_EQ_SIZE", "64");
+        test_cxi_rma_base::init();
+    }
+
+    /** One more handshake request to the target of \a peer; false if the
+     *  control channel is full. */
+    bool send_creq(uct_cxi_peer_t *peer)
+    {
+        uct_cxi_iface_t *iface = cxi_iface(sender());
+
+        return uct_cxi_ctrl_send(iface, peer, UCT_CXI_CTRL_CREQ,
+                                 UCT_CXI_CTRL_MATCH(UCT_CXI_CTRL_CREQ,
+                                                    iface->fc.epoch, 0),
+                                 iface->fc.epoch, 0, NULL) == UCS_OK;
+    }
+};
+
+UCS_TEST_P(test_cxi_fc_ctrl_eq, overflow_does_not_stall_the_control_channel)
+{
+    sender().connect_to_iface(0, receiver());
+    uct_cxi_peer_t  *peer   = peer_of(sender(), 0);
+    uct_cxi_iface_t *siface = cxi_iface(sender());
+    uct_cxi_iface_t *riface = cxi_iface(receiver());
+    ASSERT_NE(nullptr, peer);
+
+    /* What the queue holds of arrivals, with the receiver not progressed. */
+    unsigned room = riface->ctrl.eq.num_events;
+    unsigned sent = 0;
+
+    ucs_time_t until = ucs_get_time() + ucs_time_from_msec(200);
+    while ((sent < 2 * room) && (ucs_get_time() < until)) {
+        if (send_creq(peer)) {
+            sent++;
+        } else {
+            uct_iface_progress(sender().iface());
+        }
+    }
+    EXPECT_GT(sent, room) << "the queue was never offered more than it holds";
+
+    /* The receiver catches up. Every control send is accounted for on both
+     * sides, and the handshake the CREQs asked for completes. */
+    ASSERT_TRUE(progress_until([&]() {
+        return (siface->ctrl.outstanding == 0) &&
+               (riface->ctrl.outstanding == 0) &&
+               (peer->state == UCT_CXI_PEER_UP);
+    })) << "control sends still outstanding: sender "
+        << siface->ctrl.outstanding << ", receiver "
+        << riface->ctrl.outstanding << ", peer state " << (int)peer->state;
+
+    /* They have given back what they held of the TX queue. */
+    EXPECT_EQ(0u, siface->tx.ctrl_used);
+    EXPECT_EQ(0u, riface->tx.ctrl_used);
+    EXPECT_EQ(0u, siface->tx.outstanding);
+}
+
+/**
+ * Control messages have TX slots of their own. With none left for sends, up to
+ * UCT_CXI_TX_EQ_CTRL_SLOTS of them still go out, and they count in
+ * tx.outstanding; the slots come back with their completions.
+ */
+UCS_TEST_P(test_cxi_fc_ctrl_eq, control_messages_have_tx_slots_of_their_own)
+{
+    cxi_connect(sender(), 0, receiver());
+    uct_cxi_peer_t  *peer   = peer_of(sender(), 0);
+    uct_cxi_iface_t *siface = cxi_iface(sender());
+    uct_ep_h         ep     = sender().ep(0);
+    unsigned         saved  = siface->tx.max_inflight;
+    uint64_t         payload = 0;
+
+    ASSERT_TRUE(progress_until([&]() { return siface->tx.outstanding == 0; }));
+
+    /* No slot for a send, and none for a control message that has to take a
+     * regular one. */
+    siface->tx.max_inflight = 0;
+    EXPECT_EQ(UCS_ERR_NO_RESOURCE,
+              uct_ep_am_short(ep, 1, 0, &payload, sizeof(payload)));
+
+    unsigned sent = 0;
+    while (send_creq(peer)) {
+        ASSERT_LE(++sent, 2 * UCT_CXI_TX_EQ_CTRL_SLOTS);
+    }
+    EXPECT_EQ(UCT_CXI_TX_EQ_CTRL_SLOTS, sent);
+    EXPECT_EQ(sent, siface->tx.ctrl_used);
+    EXPECT_EQ(sent, siface->tx.outstanding);
+
+    /* Their completions free the slots. */
+    siface->tx.max_inflight = saved;
+    ASSERT_TRUE(progress_until([&]() {
+        return (siface->tx.outstanding == 0) && (siface->tx.ctrl_used == 0);
+    })) << "outstanding " << siface->tx.outstanding << ", reserved slots taken "
+        << siface->tx.ctrl_used;
+    EXPECT_TRUE(send_creq(peer));
+}
+
+/**
  * A handshake that is never answered is given up on at its deadline: the peer
  * is FAILED, sends to it fail instead of waiting, and its record is gone.
  */
@@ -461,6 +568,60 @@ UCS_TEST_P(test_cxi_fc_credits, pending_send_resumes_when_credits_return)
     ASSERT_TRUE(progress_until([&]() { return ps.done; }))
             << "the parked send never resumed after credits were returned";
     ASSERT_TRUE(progress_until([&]() { return m_received == sent + 1; }));
+}
+
+/**
+ * A grant that never arrives, although its sender believes it did, would leave
+ * a blocked sender waiting for ever if nothing else came: the receiver owes
+ * nothing more, the sender has nothing to send. The sender probes, and the
+ * receiver says it again.
+ */
+UCS_TEST_P(test_cxi_fc_credits, lost_grant_is_recovered_by_a_probe)
+{
+    count_receives();
+    cxi_connect(sender(), 0, receiver());
+    uct_ep_h        ep    = sender().ep(0);
+    uct_cxi_peer_t *peer  = peer_of(sender(), 0);
+    uct_cxi_peer_t *rpeer = find_peer(receiver(), sender());
+    ASSERT_NE(nullptr, rpeer);
+
+    unsigned sent = 0;
+    while (send_short(ep) == UCS_OK) {
+        ASSERT_LE(++sent, 10 * MSG_WINDOW);
+    }
+    ASSERT_EQ(MSG_WINDOW, sent);
+
+    /* The sender does not take what the receiver grants (as if it were lost in
+     * the receiver's queue), and the receiver gets its acknowledgement. */
+    peer->state = UCT_CXI_PEER_CREQ_SENT;
+    ASSERT_TRUE(progress_until([&]() {
+        return (m_received == sent) &&
+               (rpeer->rx.acked_slots == rpeer->rx.ret_slots) &&
+               (rpeer->rx.ret_slots == sent) &&
+               (cxi_iface(receiver())->ctrl.outstanding == 0);
+    })) << "received " << m_received << ", acknowledged "
+        << rpeer->rx.acked_slots << " of " << rpeer->rx.ret_slots;
+    peer->state = UCT_CXI_PEER_UP;
+
+    ASSERT_EQ(0, peer->tx.avail_slots) << "the sender got the grant after all";
+    EXPECT_EQ(rpeer->rx.adv_slots, rpeer->rx.ret_slots)
+            << "the receiver owes nothing more";
+
+    fc_pending_send ps;
+    ps.req.func = fc_pending_send_cb;
+    ps.test     = this;
+    ps.ep       = ep;
+    ps.done     = false;
+    ASSERT_EQ(UCS_ERR_NO_RESOURCE, send_short(ep));
+    ASSERT_UCS_OK(uct_ep_pending_add(ep, &ps.req, 0));
+
+    ASSERT_TRUE(progress_until([&]() { return ps.done; }, 10.0))
+            << "the blocked send never resumed: the lost grant was not "
+               "recovered";
+    ASSERT_TRUE(progress_until([&]() { return m_received == sent + 1; }));
+    EXPECT_FALSE(peer->stall_timer.is_active)
+            << "still probing after credits came";
+    EXPECT_EQ(0u, peer->stall_attempts);
 }
 
 /**
@@ -1005,6 +1166,7 @@ _UCT_INSTANTIATE_TEST_CASE(test_cxi_fc_large_window, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_fc_ring, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_fc, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_fc_timeout, cxi)
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_fc_ctrl_eq, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_fc_legacy, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_fc_off, cxi)
 

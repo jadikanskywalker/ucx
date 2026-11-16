@@ -49,6 +49,8 @@ static void uct_cxi_fc_timer_add(uct_cxi_iface_t *iface, ucs_wtimer_t *timer,
     ucs_wtimer_add(twheel, timer, ucs_max(delay, twheel->res));
 }
 
+static void uct_cxi_peer_stall_timer(ucs_wtimer_t *timer);
+
 /* Queue \a peer for a GRANT (uct_cxi_fc_flush_grants). */
 static void uct_cxi_fc_queue_grant(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer)
 {
@@ -139,6 +141,7 @@ void uct_cxi_fc_cleanup(uct_cxi_iface_t *iface)
         if (peer->conn != NULL) {
             ucs_wtimer_remove(&fc->twheel, &peer->conn->timer);
         }
+        ucs_wtimer_remove(&fc->twheel, &peer->stall_timer);
         ucs_free(peer);
     })
         ;
@@ -177,8 +180,10 @@ uct_cxi_peer_get(uct_cxi_iface_t *iface, uint32_t nid, uint32_t pid)
     }
 
     /* The state is UCT_CXI_PEER_DOWN, which is 0. */
-    peer->key = key;
+    peer->key   = key;
+    peer->iface = iface;
     ucs_list_head_init(&peer->grants);
+    ucs_wtimer_init(&peer->stall_timer, uct_cxi_peer_stall_timer);
 
     iter = kh_put(uct_cxi_peer_hash, &iface->fc.peers, key, &ret);
     if (ret < 0) {
@@ -230,10 +235,20 @@ ucs_status_t uct_cxi_fc_reserve_slow(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
 
 void uct_cxi_fc_block_ep(uct_cxi_ep_t *ep)
 {
+    uct_cxi_peer_t *peer = ep->peer;
+
     if (!ep->fc_listed) {
-        ep->next_blocked  = ep->peer->blocked;
-        ep->peer->blocked = ep;
-        ep->fc_listed     = 1;
+        ep->next_blocked = peer->blocked;
+        peer->blocked    = ep;
+        ep->fc_listed    = 1;
+    }
+
+    /* Out of credits with the peer up: if the grant that would end the wait
+     * has been lost, nothing else brings it, so start probing after a while.
+     * (A handshake in flight has its own timer.) */
+    if (peer->state == UCT_CXI_PEER_UP) {
+        uct_cxi_fc_timer_add(uct_cxi_ep_iface(ep), &peer->stall_timer,
+                             ucs_time_from_usec(UCT_CXI_FC_STALL_BASE_US));
     }
 }
 
@@ -259,6 +274,11 @@ void uct_cxi_peer_resume(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer)
 {
     uct_cxi_ep_t *ep = peer->blocked;
     uct_cxi_ep_t *next;
+
+    /* Credits came, so the wait is not stalled: whoever blocks again starts
+     * over. */
+    ucs_wtimer_remove(&iface->fc.twheel, &peer->stall_timer);
+    peer->stall_attempts = 0;
 
     peer->blocked = NULL;
     for (; ep != NULL; ep = next) {
@@ -422,6 +442,8 @@ void uct_cxi_iface_ctrl_tx_done(uct_cxi_iface_t *iface, uct_cxi_ctrl_req_t *req,
     int rc = cxi_event_rc(event);
 
     iface->ctrl.outstanding--;
+    iface->tx.ctrl_used -= req->credited;
+    iface->tx.outstanding--;
     if (req->type == UCT_CXI_CTRL_GRANT) {
         uct_cxi_peer_t *peer = req->peer;
         unsigned cls;
@@ -557,6 +579,23 @@ static void uct_cxi_peer_handle_grant(uct_cxi_iface_t *iface, uint32_t process,
                            NULL);
 }
 
+/* A PROBE: the initiator is out of credits for us and has heard nothing for a
+ * while. Say again how much of its traffic we have processed. */
+static void
+uct_cxi_peer_handle_probe(uct_cxi_iface_t *iface, uint32_t process, uint64_t mb)
+{
+    uct_cxi_peer_t *peer = uct_cxi_peer_lookup(iface, process);
+
+    if ((peer == NULL) ||
+        (UCT_CXI_CTRL_EPOCH24(mb) != (peer->rx_epoch & 0xffffff))) {
+        ucs_debug("cxi ignoring PROBE from initiator 0x%x", process);
+        return;
+    }
+
+    peer->regrant = 1;
+    uct_cxi_fc_grant_wanted(iface, peer);
+}
+
 void uct_cxi_iface_handle_ctrl_msg(uct_cxi_iface_t *iface,
                                    const union c_event *event)
 {
@@ -579,6 +618,9 @@ void uct_cxi_iface_handle_ctrl_msg(uct_cxi_iface_t *iface,
         break;
     case UCT_CXI_CTRL_GRANT:
         uct_cxi_peer_handle_grant(iface, process, mb, hd);
+        break;
+    case UCT_CXI_CTRL_PROBE:
+        uct_cxi_peer_handle_probe(iface, process, mb);
         break;
     default:
         ucs_debug("cxi ignoring control message of unknown type %u",
@@ -662,12 +704,45 @@ void uct_cxi_peer_connect(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer)
     uct_cxi_peer_conn_attempt(conn);
 }
 
+/*
+ * Endpoints have been out of credits for a while: ask the peer to send its
+ * GRANT again, and again, more and more slowly, until credits come (which
+ * cancels the timer, see uct_cxi_peer_resume). A PROBE that could not go out
+ * is retried after the shortest delay, uncounted.
+ */
+static void uct_cxi_peer_stall_timer(ucs_wtimer_t *timer)
+{
+    uct_cxi_peer_t *peer   = ucs_container_of(timer, uct_cxi_peer_t,
+                                              stall_timer);
+    uct_cxi_iface_t *iface = peer->iface;
+    ucs_time_t delay       = ucs_time_from_usec(UCT_CXI_FC_STALL_BASE_US);
+    unsigned shift;
+
+    if (peer->blocked == NULL) {
+        peer->stall_attempts = 0;
+        return;
+    }
+
+    if (uct_cxi_ctrl_send(iface, peer, UCT_CXI_CTRL_PROBE,
+                          UCT_CXI_CTRL_MATCH(UCT_CXI_CTRL_PROBE,
+                                             iface->fc.epoch, 0),
+                          0, 0, NULL) == UCS_OK) {
+        shift = ucs_min(peer->stall_attempts, 10u);
+        delay = ucs_time_from_usec(
+                ucs_min((uint64_t)UCT_CXI_FC_STALL_BASE_US << shift,
+                        (uint64_t)UCT_CXI_CTRL_RETRY_MAX_US));
+        peer->stall_attempts++;
+    }
+
+    uct_cxi_fc_timer_add(iface, timer, delay);
+}
+
 /* Is \a peer owed any credits we have not put on the wire? */
 static int uct_cxi_fc_owed(const uct_cxi_peer_t *peer)
 {
     unsigned cls;
 
-    if (peer->rx.ret_slots != peer->rx.adv_slots) {
+    if (peer->regrant || (peer->rx.ret_slots != peer->rx.adv_slots)) {
         return 1;
     }
     for (cls = 0; cls < UCT_CXI_FC_NUM_CLASSES; cls++) {
@@ -700,6 +775,7 @@ uct_cxi_fc_send_grant(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer)
     if (status == UCS_OK) {
         peer->rx.adv_slots = slots;
         memcpy(peer->rx.adv_units, units, sizeof(units));
+        peer->regrant = 0;
     }
     return status;
 }

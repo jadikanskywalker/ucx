@@ -218,6 +218,14 @@ typedef struct uct_cxi_pte_fc {
  * (the get_short REPLY, hardware errors). */
 #define UCT_CXI_TX_EQ_UNTRACKED 8U
 
+/* TX EQ slots, beyond tx.max_inflight, that only control messages may use
+ * (tx.ctrl_used counts the ones taken), so that data sends cannot starve them. */
+#ifndef UCT_CXI_DISABLE_FC
+#define UCT_CXI_TX_EQ_CTRL_SLOTS 16U
+#else
+#define UCT_CXI_TX_EQ_CTRL_SLOTS 0U
+#endif
+
 /* Defined in cxi_tag.h; forward declared to avoid a circular include. */
 struct uct_cxi_rdzv_op;
 
@@ -318,8 +326,10 @@ struct uct_cxi_iface {
         ucs_mpool_t   op_pool;
         ucs_mpool_t   desc_pool;
         size_t        max_bcopy;
-        /* In-flight sends, all EPs */
+        /* In-flight sends, all EPs, and control messages */
         unsigned      outstanding;
+        /* How many of them hold a slot reserved for control messages */
+        unsigned      ctrl_used;
         /* Commands are written to the low-latency region while fewer sends than
          * this are outstanding; see uct_cxi_iface_tx_ring() */
         unsigned      ll_limit;
@@ -332,7 +342,8 @@ struct uct_cxi_iface {
          * to read */
         uint8_t credit_block;
 #endif
-        /* Cap on outstanding: TX EQ depth minus UCT_CXI_TX_EQ_UNTRACKED */
+        /* Cap on outstanding less ctrl_used: the TX EQ depth minus
+         * UCT_CXI_TX_EQ_UNTRACKED and UCT_CXI_TX_EQ_CTRL_SLOTS */
         unsigned max_inflight;
         /* Pending sends queued on the eps' arb_groups; progress runs them */
         ucs_arbiter_t arbiter;

@@ -24,6 +24,13 @@
  * once half a window is owed. A peer without a control PTE (--disable-cxi-fc
  * or UCX_CXI_FC_ENABLE=n) is LEGACY: uncredited, treated as connectionless.
  *
+ * Control messages may be lost: the event queue of their arrivals can overflow.
+ * A lost CREQ is resent on its timer and a lost CREP is answered again to the
+ * resent CREQ. A lost GRANT is superseded by the next one, but a sender that
+ * is out of credits and has none coming would wait for ever, so it probes: a
+ * PROBE (on a timer that backs off while the sender stays blocked) makes its
+ * peer send a GRANT again.
+ *
  * Without credits a slow target can overflow its queues and lose messages
  * silently; that is for bring-up and debugging only.
  *
@@ -48,6 +55,10 @@
  * resolution is the base delay. */
 #define UCT_CXI_CTRL_RETRY_BASE_US 50
 #define UCT_CXI_CTRL_RETRY_MAX_US  50000
+
+/* A sender waits this long for credits before it probes, and then twice as long
+ * per probe up to UCT_CXI_CTRL_RETRY_MAX_US. */
+#define UCT_CXI_FC_STALL_BASE_US 1000
 
 
 /*
@@ -168,6 +179,16 @@ typedef struct uct_cxi_peer {
 
     /* Link in fc.grants: a GRANT waits for control channel room */
     ucs_list_link_t          grants;
+
+    /* A GRANT is due whatever the counters say: the peer probed, because one
+     * of ours did not arrive */
+    uint8_t                  regrant;
+
+    /* While endpoints wait for credits: when to probe the peer, and how many
+     * probes have gone without a grant */
+    ucs_wtimer_t             stall_timer;
+    unsigned                 stall_attempts;
+    struct uct_cxi_iface     *iface;
 
     /* Endpoints waiting for credits, descheduled from the arbiter until a
      * grant, the CREP or a refund (uct_cxi_peer_resume). Linked through
