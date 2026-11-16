@@ -1018,6 +1018,9 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
     self->eq_flap_limit  = config->eq_flap_limit;
     self->eq_flap_window = ucs_time_from_sec(config->eq_flap_window);
     memset(&self->am.fc, 0, sizeof(self->am.fc));
+    /* Class memory is not zeroed, and the error paths look at what was
+     * opened. */
+    memset(&self->rma, 0, sizeof(self->rma));
 
     /* Steps 3-5: event queues (ring buffer, pinning, hardware queue). */
     status = uct_cxi_eq_init(&self->rx_eq, lni);
@@ -1322,8 +1325,10 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
         ucs_debug("cxi iface %p closing while %u destroyed endpoint(s) still "
                   "have sends in flight",
                   self, (unsigned)kh_size(&self->tx.zombie_eps));
-        kh_foreach_key(&self->tx.zombie_eps, zombie,
-                       { ucs_free((void*)(uintptr_t)zombie); })
+        kh_foreach_key(&self->tx.zombie_eps, zombie, {
+            uct_cxi_ep_flush_discard((uct_cxi_ep_t*)(uintptr_t)zombie);
+            ucs_free((void*)(uintptr_t)zombie);
+        })
             ;
     }
     kh_destroy_inplace(uct_cxi_zombie_ep_hash, &self->tx.zombie_eps);
@@ -1718,16 +1723,10 @@ uct_cxi_iface_ep_tx_done(uct_cxi_iface_t *iface, const union c_event *event,
         uct_cxi_fc_reclaim(iface, ep->peer, cls, slots, units);
     }
 #endif
-    /* Latch the worst status of ops draining under a pending flush (the first
-     * failure sticks). */
-    if (ep->flush_comp != NULL) {
-        uct_completion_update_status(ep->flush_comp, status);
-    }
     ep->outstanding--;
     iface->tx.outstanding--;
-    if ((ep->outstanding == 0) && (ep->flush_comp != NULL)) {
-        uct_invoke_completion(ep->flush_comp, UCS_OK);
-        ep->flush_comp = NULL;
+    if (ucs_unlikely(!ucs_queue_is_empty(&ep->flush_q))) {
+        uct_cxi_ep_flush_notify(ep, status);
     }
     ucs_trace("cxi TX event %d rc=%d ep %p outstanding=%u",
               (int)event->hdr.event_type, cxi_event_rc(event), ep,
@@ -2168,21 +2167,23 @@ uct_cxi_iface_poll_rx(uct_cxi_iface_t *iface)
         uct_cxi_iface_eq_drops(iface, eq);
     }
 
-    /*
-     * Preemptive growth: a timestamp-gated check, independent of the reactive
-     * path above.
-     */
-    if (eq->grow.enabled && !eq->grow.resizing) {
-        struct c_eq_status eq_status;
-
-        if (cxi_eq_get_status(eq->evtq, &eq_status) && eq_status.thld_sts &&
-            (cxi_eq_status_fill_level(eq->evtq, &eq_status) >=
-             eq->grow.thresh_pct)) {
-            uct_cxi_iface_eq_grow_start(iface, eq);
-        }
-    }
-
     if (n > 0) {
+        /*
+         * Preemptive growth, independent of the reactive path above. The fill
+         * level is reported with the events that raise it, so an idle queue
+         * has nothing to look at.
+         */
+        if (eq->grow.enabled && !eq->grow.resizing) {
+            struct c_eq_status eq_status;
+
+            if (cxi_eq_get_status(eq->evtq, &eq_status) &&
+                eq_status.thld_sts &&
+                (cxi_eq_status_fill_level(eq->evtq, &eq_status) >=
+                 eq->grow.thresh_pct)) {
+                uct_cxi_iface_eq_grow_start(iface, eq);
+            }
+        }
+
         uct_cxi_eq_ack(eq, n);
     }
 
@@ -2287,7 +2288,11 @@ static unsigned uct_cxi_iface_progress(uct_iface_h tl_iface)
     /* Each queue gets its own EQ_MAX_POLL budget, so neither a receive flood
      * nor a burst of completions can starve the other. */
     n += uct_cxi_iface_poll_rx(iface);
-    n += uct_cxi_iface_poll_tx(iface);
+
+    /* Every event on the TX queue reports a send counted in tx.outstanding. */
+    if (iface->tx.outstanding > 0) {
+        n += uct_cxi_iface_poll_tx(iface);
+    }
 
     /* Retry sends queued by uct_ep_pending_add(): completions may have freed
      * resources. A cheap no-op when the arbiter is empty. */
@@ -2301,6 +2306,11 @@ ucs_status_t uct_cxi_iface_flush(uct_iface_h tl_iface, unsigned flags,
                                  uct_completion_t *comp)
 {
     uct_cxi_iface_t *iface = ucs_derived_of(tl_iface, uct_cxi_iface_t);
+
+    /* Only the eps keep a flush completion; iface-wide flushes are polled. */
+    if (comp != NULL) {
+        return UCS_ERR_UNSUPPORTED;
+    }
 
     if (iface->tx.outstanding == 0) {
         UCT_TL_IFACE_STAT_FLUSH(ucs_derived_of(tl_iface, uct_base_iface_t));

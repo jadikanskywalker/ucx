@@ -13,6 +13,7 @@
 #include <uct/base/uct_iface.h>
 #include <uct/api/uct.h>
 #include <ucs/datastruct/arbiter.h>
+#include <ucs/datastruct/queue.h>
 
 #include <cxi_prov_hw.h>
 
@@ -66,6 +67,13 @@ typedef struct uct_cxi_send_desc {
 } uct_cxi_send_desc_t;
 
 
+/** A flush with a completion, waiting for the sends before it to finish. */
+typedef struct uct_cxi_flush {
+    ucs_queue_elem_t queue;
+    uct_completion_t *comp;
+} uct_cxi_flush_t;
+
+
 /**
  * CXI endpoint. All DFAs are built at ep_create.
  *
@@ -88,8 +96,8 @@ typedef struct uct_cxi_ep {
     uint8_t             dfa_tag_idx_ext;
     /* In-flight send ops for this EP */
     unsigned            outstanding;
-    /* Pending flush completion, or NULL */
-    uct_completion_t    *flush_comp;
+    /* Flushes in progress (uct_cxi_flush_t), oldest first */
+    ucs_queue_head_t    flush_q;
     /* Pending-request queue for this EP */
     ucs_arbiter_group_t arb_group;
 #ifndef UCT_CXI_DISABLE_FC
@@ -504,6 +512,16 @@ void uct_cxi_send_desc_put_comp(uct_cxi_send_op_t *op, ucs_status_t status);
 
 /** Clean up the base ep and free \a ep. */
 void uct_cxi_ep_free(uct_cxi_ep_t *ep);
+
+/**
+ * A send of \a ep completed with \a status: hand a failure to the flushes in
+ * progress, and complete them all once nothing is outstanding. Call when
+ * ep->flush_q is not empty.
+ */
+void uct_cxi_ep_flush_notify(uct_cxi_ep_t *ep, ucs_status_t status);
+
+/** Drop the flushes of \a ep without completing them (the iface is closing). */
+void uct_cxi_ep_flush_discard(uct_cxi_ep_t *ep);
 
 END_C_DECLS
 

@@ -933,3 +933,111 @@ UCS_TEST_P(test_cxi_am_small_ring, ring_wraps)
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_am, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_am_small_ring, cxi)
+
+/**
+ * The RX event queue grows ahead of its fill level. A small queue (256 events)
+ * is brought past EQ_GROW_THRESH_PCT by messages nobody has consumed yet, with
+ * flow control off so that nothing holds the senders back, but not to the
+ * point of losing events. Once progress reads the events the queue has to
+ * switch to a buffer twice the size, and no event may be lost on the way.
+ */
+class test_cxi_am_rx_growth : public test_cxi_am_base {
+public:
+    static const uint8_t AM_ID = 3;
+
+    void init() override
+    {
+        modify_config("CXI_FC_ENABLE", "n");
+        modify_config("CXI_RX_EQ_SIZE", "256");
+        modify_config("CXI_EQ_RESERVED_SLOTS", "8");
+        /* The queue is smaller than what the (unused) windows would need. */
+        scoped_log_handler wrap_warn(wrap_warns_logger);
+        test_cxi_am_base::init();
+    }
+
+    static ucs_status_t count_handler(void *arg, void *data, size_t length,
+                                      unsigned flags)
+    {
+        (*static_cast<unsigned*>(arg))++;
+        return UCS_OK;
+    }
+
+    /** Send one message, progressing the sender while it has no room. */
+    void send_one(uct_ep_h ep)
+    {
+        uint64_t payload = 0;
+        ucs_status_t status;
+
+        while ((status = uct_ep_am_short(ep, AM_ID, 0, &payload,
+                                         sizeof(payload))) ==
+               UCS_ERR_NO_RESOURCE) {
+            uct_iface_progress(sender().iface());
+        }
+        ASSERT_UCS_OK(status);
+    }
+};
+
+const uint8_t test_cxi_am_rx_growth::AM_ID;
+
+UCS_TEST_P(test_cxi_am_rx_growth, queue_doubles_before_it_fills)
+{
+    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
+                                             uct_cxi_iface_t);
+    unsigned received       = 0;
+
+    ASSERT_TRUE(riface->rx_eq.grow.enabled);
+    const unsigned before = riface->rx_eq.num_events;
+    ASSERT_EQ(256u, before);
+
+    ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), AM_ID,
+                                           count_handler, &received, 0));
+    sender().connect_to_iface(0, receiver());
+    uct_ep_h ep = sender().ep(0);
+
+    /* Past the threshold, short of the reserved slots. */
+    const unsigned burst = before * 85 / 100;
+    for (unsigned i = 0; i < burst; i++) {
+        send_one(ep);
+    }
+    flush_ep(sender(), ep);
+    ucs_time_t until = ucs_get_time() + ucs_time_from_msec(20);
+    while (ucs_get_time() < until) {
+        uct_iface_progress(sender().iface());
+    }
+    ASSERT_FALSE(cxi_eq_get_drops(riface->rx_eq.evtq))
+            << "the queue overflowed before it was read";
+    ASSERT_EQ(before, riface->rx_eq.num_events);
+
+    /* Reading it starts the resize; the hardware switches buffers after some
+     * more events. */
+    unsigned extra  = 0;
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+    while ((received < burst) && (ucs_get_time() < deadline)) {
+        uct_iface_progress(receiver().iface());
+        uct_iface_progress(sender().iface());
+    }
+    ASSERT_EQ(burst, received);
+    while ((riface->rx_eq.num_events == before) && (extra < 256) &&
+           (ucs_get_time() < deadline)) {
+        send_one(ep);
+        extra++;
+        uct_iface_progress(receiver().iface());
+        uct_iface_progress(sender().iface());
+    }
+
+    EXPECT_EQ(2 * before, riface->rx_eq.num_events)
+            << "the queue did not grow (resizing " << riface->rx_eq.grow.resizing
+            << ") after " << extra << " more messages";
+    EXPECT_FALSE(riface->rx_eq.grow.resizing);
+    EXPECT_FALSE(cxi_eq_get_drops(riface->rx_eq.evtq));
+
+    deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+    while ((received < burst + extra) && (ucs_get_time() < deadline)) {
+        uct_iface_progress(receiver().iface());
+        uct_iface_progress(sender().iface());
+    }
+    EXPECT_EQ(burst + extra, received) << "messages were lost";
+    flush_ep(sender(), ep);
+}
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_am_rx_growth, cxi)

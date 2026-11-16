@@ -52,7 +52,7 @@ ucs_status_t uct_cxi_ep_create(const uct_ep_params_t *params, uct_ep_h *ep_p)
     ep->rem_nid            = dev_addr->nid;
     ep->rem_pid            = iface_addr->pid;
     ep->outstanding        = 0;
-    ep->flush_comp         = NULL;
+    ucs_queue_head_init(&ep->flush_q);
     ep->rndv_hdr_announced = 0;
     ep->destroyed          = 0;
     ucs_arbiter_group_init(&ep->arb_group);
@@ -220,11 +220,16 @@ void uct_cxi_ep_pending_purge(uct_ep_h tl_ep, uct_pending_purge_callback_t cb,
                             uct_cxi_ep_arbiter_purge_cb, &cb_args);
 }
 
-/* UCS_OK once every send on this EP is acknowledged, else UCS_INPROGRESS. */
+/*
+ * UCS_OK once every send on this EP is acknowledged, else UCS_INPROGRESS: with
+ * \a comp, it is invoked then. Any number of flushes may be in progress; each
+ * completes once nothing is outstanding, which covers the sends before it.
+ */
 ucs_status_t
 uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
 {
     uct_cxi_ep_t *ep = ucs_derived_of(tl_ep, uct_cxi_ep_t);
+    uct_cxi_flush_t *flush;
 
     if (ep->outstanding == 0) {
         UCT_TL_EP_STAT_FLUSH(&ep->super);
@@ -232,12 +237,54 @@ uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
     }
 
     if (comp != NULL) {
-        ucs_assert(ep->flush_comp == NULL);
-        ep->flush_comp = comp;
+        flush = ucs_malloc(sizeof(*flush), "cxi flush");
+        if (flush == NULL) {
+            return UCS_ERR_NO_MEMORY;
+        }
+
+        flush->comp = comp;
+        ucs_queue_push(&ep->flush_q, &flush->queue);
     }
 
     UCT_TL_EP_STAT_FLUSH_WAIT(&ep->super);
     return UCS_INPROGRESS;
+}
+
+void uct_cxi_ep_flush_notify(uct_cxi_ep_t *ep, ucs_status_t status)
+{
+    ucs_queue_head_t done;
+    uct_cxi_flush_t *flush;
+    uct_completion_t *comp;
+
+    /* The first failure sticks. */
+    if (status != UCS_OK) {
+        ucs_queue_for_each(flush, &ep->flush_q, queue) {
+            uct_completion_update_status(flush->comp, status);
+        }
+    }
+
+    if (ep->outstanding != 0) {
+        return;
+    }
+
+    /* A completion may start sends and flush again: it joins ep->flush_q, not
+     * this batch. */
+    ucs_queue_head_init(&done);
+    ucs_queue_splice(&done, &ep->flush_q);
+    while (!ucs_queue_is_empty(&done)) {
+        flush = ucs_queue_pull_elem_non_empty(&done, uct_cxi_flush_t, queue);
+        comp  = flush->comp;
+        ucs_free(flush);
+        uct_invoke_completion(comp, UCS_OK);
+    }
+}
+
+void uct_cxi_ep_flush_discard(uct_cxi_ep_t *ep)
+{
+    while (!ucs_queue_is_empty(&ep->flush_q)) {
+        ucs_free(ucs_queue_pull_elem_non_empty(&ep->flush_q, uct_cxi_flush_t,
+                                               queue));
+    }
 }
 
 /* The NIC pipelines commands; CQ_FENCE holds later ones until earlier finish.

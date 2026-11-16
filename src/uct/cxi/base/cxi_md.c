@@ -994,7 +994,12 @@ uct_cxi_md_open(uct_component_h component, const char *md_name,
     if ((md->ats_md == NULL) && (cfg->enable_rcache != UCS_NO)) {
         ucs_rcache_set_params(&rcache_params, &cfg->rcache);
         rcache_params.region_struct_size = sizeof(uct_cxi_rcache_region_t);
-        rcache_params.ucm_events         = UCM_EVENT_VM_UNMAPPED;
+        /* Device memory is registered through the cache too, and a cudaFree or
+         * hipFree is not an unmap: without UCM_EVENT_MEM_TYPE_FREE a freed
+         * buffer's region would stay cached and be handed out again to
+         * whatever is later allocated at the same address. */
+        rcache_params.ucm_events         = UCM_EVENT_VM_UNMAPPED |
+                                           UCM_EVENT_MEM_TYPE_FREE;
         rcache_params.ucm_event_priority = cfg->rcache.event_prio;
         rcache_params.context            = md;
         rcache_params.ops                = &uct_cxi_rcache_ops;

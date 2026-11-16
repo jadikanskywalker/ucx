@@ -19,9 +19,17 @@
 #  include "config.h"
 #endif
 
+/* The page table headers are not C++ safe: declare them before anything else
+ * pulls them in without C linkage. */
+extern "C" {
+#include <ucs/datastruct/pgtable.h>
+#include <ucs/memory/rcache_int.h>
+}
+
 #include <uct/api/uct.h>
 #include <uct/cxi/base/cxi_md.h>
 #include <common/test.h>
+#include <common/mem_buffer.h>
 #include <uct/test_md.h>
 
 #include "test_cxi_md.h"
@@ -589,4 +597,167 @@ UCS_TEST_P(test_cxi_md, ats_rkey_iova)
 }
 
 
+
+/**
+ * Device memory. Registrations of it go through the same cache as host memory,
+ * and freeing a device buffer (cudaFree, hipFree) is not an unmap, so the cache
+ * has to be told about it by the memory-type free event; otherwise the region of
+ * a freed buffer stays cached and is handed out again for whatever is allocated
+ * at that address next, with the NIC still mapped to the pages of the old
+ * buffer. The dmabuf comes from the memory domain that owns the memory
+ * (cuda_copy, rocm_copy), as UCP does it.
+ */
+class test_cxi_md_device : public test_cxi_md {
+protected:
+    /* The memory domain that owns \a mem_type memory and exports it as dmabuf,
+     * or NULL. */
+    static uct_md_h open_dmabuf_md(ucs_memory_type_t mem_type)
+    {
+        uct_component_h *cmpts;
+        unsigned num_cmpts;
+        uct_md_h found = NULL;
+
+        if (uct_query_components(&cmpts, &num_cmpts) != UCS_OK) {
+            return NULL;
+        }
+
+        for (unsigned i = 0; (i < num_cmpts) && (found == NULL); i++) {
+            uct_component_attr_t attr = {};
+
+            attr.field_mask = UCT_COMPONENT_ATTR_FIELD_MD_RESOURCE_COUNT;
+            if (uct_component_query(cmpts[i], &attr) != UCS_OK) {
+                continue;
+            }
+
+            std::vector<uct_md_resource_desc_t> res(attr.md_resource_count);
+            attr.field_mask   = UCT_COMPONENT_ATTR_FIELD_MD_RESOURCES;
+            attr.md_resources = res.data();
+            if (uct_component_query(cmpts[i], &attr) != UCS_OK) {
+                continue;
+            }
+
+            for (const auto &r : res) {
+                uct_md_config_t *config;
+                uct_md_attr_v2_t md_attr = {};
+                uct_md_h md;
+
+                if (uct_md_config_read(cmpts[i], NULL, NULL, &config) !=
+                    UCS_OK) {
+                    continue;
+                }
+
+                ucs_status_t status = uct_md_open(cmpts[i], r.md_name, config,
+                                                  &md);
+                uct_config_release(config);
+                if (status != UCS_OK) {
+                    continue;
+                }
+
+                md_attr.field_mask = UINT64_MAX;
+                if ((uct_md_query_v2(md, &md_attr) == UCS_OK) &&
+                    (md_attr.access_mem_types & UCS_BIT(mem_type)) &&
+                    (md_attr.dmabuf_mem_types & UCS_BIT(mem_type))) {
+                    found = md;
+                    break;
+                }
+                uct_md_close(md);
+            }
+        }
+
+        uct_release_component_list(cmpts);
+        return found;
+    }
+
+    /* Is there a cached region at \a addr? */
+    bool cached(const void *addr) const
+    {
+        ucs_rcache_t *rcache = cxi_md().rcache;
+        bool found;
+
+        ucs_rw_spinlock_read_lock(&rcache->pgt_lock);
+        found = (ucs_pgtable_lookup(&rcache->pgtable, (uintptr_t)addr) != NULL);
+        ucs_rw_spinlock_read_unlock(&rcache->pgt_lock);
+        return found;
+    }
+
+    /* Register \a buf on the CXI memory domain with a dmabuf of it from
+     * \a owner, and release it again. */
+    void reg_and_release(uct_md_h owner, mem_buffer &buf,
+                         ucs_memory_type_t mem_type)
+    {
+        uct_md_mem_attr_t mem_attr = {};
+        mem_attr.field_mask = UCT_MD_MEM_ATTR_FIELD_MEM_TYPE |
+                              UCT_MD_MEM_ATTR_FIELD_BASE_ADDRESS |
+                              UCT_MD_MEM_ATTR_FIELD_DMABUF_FD |
+                              UCT_MD_MEM_ATTR_FIELD_DMABUF_OFFSET;
+        ASSERT_UCS_OK(uct_md_mem_query(owner, buf.ptr(), buf.size(),
+                                       &mem_attr));
+
+        uct_md_mem_reg_params_t reg_params = {};
+        reg_params.field_mask    = UCT_MD_MEM_REG_FIELD_FLAGS |
+                                   UCT_MD_MEM_REG_FIELD_MEM_TYPE |
+                                   UCT_MD_MEM_REG_FIELD_DMABUF_FD |
+                                   UCT_MD_MEM_REG_FIELD_DMABUF_OFFSET;
+        reg_params.flags         = UCT_MD_MEM_ACCESS_RMA;
+        reg_params.mem_type      = mem_type;
+        reg_params.dmabuf_fd     = mem_attr.dmabuf_fd;
+        reg_params.dmabuf_offset = mem_attr.dmabuf_offset;
+
+        uct_mem_h memh;
+        ucs_status_t status = uct_md_mem_reg_v2(md(), buf.ptr(), buf.size(),
+                                                &reg_params, &memh);
+        close(mem_attr.dmabuf_fd);
+        ASSERT_UCS_OK(status);
+        ASSERT_UCS_OK(dereg_mem(memh));
+    }
+};
+
+UCS_TEST_P(test_cxi_md_device, freed_buffer_is_dropped_from_the_cache)
+{
+    if (cxi_md().rcache == NULL) {
+        UCS_TEST_SKIP_R("rcache disabled");
+    }
+
+    static const size_t SIZE = 64 * UCS_KBYTE;
+    size_t tested            = 0;
+
+    for (auto mem_type : mem_buffer::supported_mem_types()) {
+        if (!(md_attr().reg_mem_types & UCS_BIT(mem_type)) ||
+            (UCS_BIT(mem_type) & UCS_MEMORY_TYPES_CPU_ACCESSIBLE) ||
+            !mem_buffer::is_mem_type_supported(mem_type)) {
+            continue;
+        }
+
+        uct_md_h owner = open_dmabuf_md(mem_type);
+        if (owner == NULL) {
+            UCS_TEST_MESSAGE << "no dmabuf export for "
+                             << ucs_memory_type_names[mem_type];
+            continue;
+        }
+
+        const void *addr;
+        {
+            mem_buffer buf(SIZE, mem_type);
+            addr = buf.ptr();
+
+            reg_and_release(owner, buf, mem_type);
+            EXPECT_TRUE(cached(addr))
+                    << ucs_memory_type_names[mem_type]
+                    << ": the registration was not kept after its release";
+        }
+
+        EXPECT_FALSE(cached(addr))
+                << ucs_memory_type_names[mem_type]
+                << ": the registration of a freed buffer is still cached";
+
+        uct_md_close(owner);
+        ++tested;
+    }
+
+    if (tested == 0) {
+        UCS_TEST_SKIP_R("no device memory with dmabuf export");
+    }
+}
+
+_UCT_MD_INSTANTIATE_TEST_CASE(test_cxi_md_device, cxi)
 _UCT_MD_INSTANTIATE_TEST_CASE(test_cxi_md, cxi)
