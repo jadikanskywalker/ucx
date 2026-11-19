@@ -31,6 +31,7 @@ extern "C" {
 #include <common/test.h>
 #include <common/mem_buffer.h>
 #include <uct/test_md.h>
+#include <ucs/sys/topo/base/topo.h>
 
 #include "test_cxi_md.h"
 
@@ -220,6 +221,52 @@ UCS_TEST_P(test_cxi_md, device_info)
     /* Hardware handles must be non-null after a successful open. */
     EXPECT_NE(nullptr, m.cxi_dev);
     EXPECT_NE(nullptr, m.cxi_lni);
+}
+
+/*
+ * The transport's device is a system device of its own, found from the PCI
+ * address of the NIC, named after it and on the NUMA node sysfs reports for it.
+ */
+UCS_TEST_P(test_cxi_md, sys_device)
+{
+    const struct cxil_devinfo &info = cxi_md().cxi_dev->info;
+    uct_tl_resource_desc_t *resources;
+    unsigned num_resources;
+    ucs_sys_bus_id_t bus_id;
+    char path[64];
+    int numa_node = -1;
+    FILE *f;
+
+    ASSERT_UCS_OK(uct_md_query_tl_resources(md(), &resources, &num_resources));
+    ASSERT_GE(num_resources, 1u);
+
+    for (unsigned i = 0; i < num_resources; ++i) {
+        ucs_sys_device_t sys_dev = resources[i].sys_device;
+
+        ASSERT_NE(UCS_SYS_DEVICE_ID_UNKNOWN, sys_dev);
+        EXPECT_STREQ(GetParam().md_name.c_str(),
+                     ucs_topo_sys_device_get_name(sys_dev));
+
+        ASSERT_UCS_OK(ucs_topo_get_device_bus_id(sys_dev, &bus_id));
+        EXPECT_EQ(info.pci_domain, bus_id.domain);
+        EXPECT_EQ(info.pci_bus, bus_id.bus);
+        EXPECT_EQ(info.pci_device, bus_id.slot);
+        EXPECT_EQ(info.pci_function, bus_id.function);
+
+        snprintf(path, sizeof(path), "/sys/bus/pci/devices/%04x:%02x:%02x.%x/"
+                 "numa_node", info.pci_domain, info.pci_bus, info.pci_device,
+                 info.pci_function);
+        f = fopen(path, "r");
+        if ((f != NULL) && (fscanf(f, "%d", &numa_node) == 1) &&
+            (numa_node >= 0)) {
+            EXPECT_EQ(numa_node, ucs_topo_sys_device_get_numa_node(sys_dev));
+        }
+        if (f != NULL) {
+            fclose(f);
+        }
+    }
+
+    uct_release_tl_resource_list(resources);
 }
 
 /*

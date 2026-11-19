@@ -29,6 +29,7 @@
 #include <ucs/sys/ptr_arith.h>
 #include <ucs/sys/stubs.h>
 #include <ucs/sys/string.h>
+#include <ucs/sys/topo/base/topo.h>
 
 #include <cassini_user_defs.h>
 #include <cxi_prov_hw.h>
@@ -707,6 +708,35 @@ static uct_iface_internal_ops_t uct_cxi_iface_internal_ops = {
             ucs_empty_function_return_unsupported
 };
 
+/* Same priority as the IB devices: names the system device after the NIC. */
+#define UCT_CXI_SYS_DEVICE_NAME_PRIORITY 20
+
+/*
+ * The system device of the NIC, from its PCI address, which tells UCX where the
+ * NIC is (its NUMA node) so that it can prefer the nearer NICs. UNKNOWN if
+ * the NIC is not on the PCI bus.
+ */
+static ucs_sys_device_t uct_cxi_md_sys_device(const uct_cxi_md_t *md)
+{
+    const struct cxil_devinfo *info = &md->cxi_dev->info;
+    ucs_sys_bus_id_t bus_id;
+    ucs_sys_device_t sys_dev;
+
+    bus_id.domain   = info->pci_domain;
+    bus_id.bus      = info->pci_bus;
+    bus_id.slot     = info->pci_device;
+    bus_id.function = info->pci_function;
+
+    if (ucs_topo_find_device_by_bus_id(&bus_id, &sys_dev) != UCS_OK) {
+        return UCS_SYS_DEVICE_ID_UNKNOWN;
+    }
+
+    ucs_topo_sys_device_set_name(sys_dev, md->device.name,
+                                 UCT_CXI_SYS_DEVICE_NAME_PRIORITY);
+    ucs_topo_sys_device_set_class(sys_dev, UCS_TOPO_DEVICE_CLASS_NET);
+    return sys_dev;
+}
+
 static ucs_status_t uct_cxi_query_devices(uct_md_h md,
                                           uct_tl_device_resource_t **devices_p,
                                           unsigned *num_devices_p)
@@ -722,7 +752,7 @@ static ucs_status_t uct_cxi_query_devices(uct_md_h md,
     ucs_strncpy_safe(devices[0].name, cxi_md->device.name,
                      sizeof(devices[0].name));
     devices[0].type       = UCT_DEVICE_TYPE_NET;
-    devices[0].sys_device = UCS_SYS_DEVICE_ID_UNKNOWN;
+    devices[0].sys_device = uct_cxi_md_sys_device(cxi_md);
 
     ucs_debug("cxi query devices md %p name %s nid 0x%x", cxi_md,
               devices[0].name, cxi_md->device.nid);
