@@ -25,7 +25,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_tag.h"
@@ -53,8 +53,8 @@ namespace {
  * this ep's one-time announce (see uct_cxi_ep_send_rndv_hdr_announce,
  * cxi_am.c) -- NULL/0 (a holdover from when the header argument was
  * genuinely unused) would trip that assert on the very first send. */
-std::vector<uint8_t> pack_rndv_hdr(uint64_t ep_id, uint64_t req_id,
-                                   uint8_t md_index)
+std::vector<uint8_t>
+pack_rndv_hdr(uint64_t ep_id, uint64_t req_id, uint8_t md_index)
 {
     uct_cxi_rndv_hdr_wire_t hdr;
     hdr.ep_id    = ep_id;
@@ -81,8 +81,7 @@ protected:
      * sides to completion. Returns once both the receiver's completed_cb
      * and the sender's rndv comp have fired. */
     void do_rndv_zcopy(size_t tx_len, size_t rx_len, uct_tag_t tag,
-                       uct_cxi_tag_recv_ctx &rctx,
-                       uct_cxi_rndv_send_ctx &sctx,
+                       uct_cxi_tag_recv_ctx &rctx, uct_cxi_rndv_send_ctx &sctx,
                        std::vector<uint8_t> &rx_buf,
                        std::vector<uint8_t> &tx_buf, uct_mem_h &rx_memh,
                        uct_mem_h &tx_memh)
@@ -113,11 +112,10 @@ protected:
         siov.stride = 0;
         siov.count  = 1;
 
-        std::vector<uint8_t> hdr = pack_rndv_hdr(0x1111111111111111ULL, tag,
-                                                 1);
-        ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, tag, hdr.data(),
-                                                    hdr.size(), &siov,
-                                                    1, 0, &sctx.super);
+        std::vector<uint8_t> hdr = pack_rndv_hdr(0x1111111111111111ULL, tag, 1);
+        ucs_status_ptr_t sp      = uct_ep_tag_rndv_zcopy(ep, tag, hdr.data(),
+                                                         hdr.size(), &siov, 1, 0,
+                                                         &sctx.super);
         ASSERT_FALSE(UCS_PTR_IS_ERR(sp))
                 << "rndv_zcopy failed: "
                 << ucs_status_string(UCS_PTR_STATUS(sp));
@@ -133,20 +131,19 @@ protected:
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag_rndv, direct_match_small)
-{
-    static const uct_tag_t TAG     = 0xAA11223344556677ULL;
-    static const size_t    PAY_LEN = 512;
-    static const uint8_t   FILL    = 0x5C;
+UCS_TEST_P(test_cxi_tag_rndv, direct_match_small) {
+    static const uct_tag_t TAG  = 0xAA11223344556677ULL;
+    static const size_t PAY_LEN = 512;
+    static const uint8_t FILL   = 0x5C;
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
-    uct_mem_h             rx_memh, tx_memh;
-    uct_cxi_tag_recv_ctx   rctx;
-    uct_cxi_rndv_send_ctx  sctx;
+    uct_mem_h rx_memh, tx_memh;
+    uct_cxi_tag_recv_ctx rctx;
+    uct_cxi_rndv_send_ctx sctx;
 
     do_rndv_zcopy(PAY_LEN, PAY_LEN, TAG, rctx, sctx, rx_buf, tx_buf, rx_memh,
-                 tx_memh);
+                  tx_memh);
 
     EXPECT_TRUE(rctx.consumed);
     EXPECT_EQ(TAG, rctx.stag);
@@ -165,20 +162,19 @@ UCS_TEST_P(test_cxi_tag_rndv, direct_match_small)
     flush_ep(sender(), sender().ep(0));
 }
 
-UCS_TEST_P(test_cxi_tag_rndv, direct_match_large)
-{
-    static const uct_tag_t TAG     = 0xBB22334455667788ULL;
-    static const size_t    PAY_LEN = 512 * 1024;
-    static const uint8_t   FILL    = 0xE3;
+UCS_TEST_P(test_cxi_tag_rndv, direct_match_large) {
+    static const uct_tag_t TAG  = 0xBB22334455667788ULL;
+    static const size_t PAY_LEN = 512 * 1024;
+    static const uint8_t FILL   = 0xE3;
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
-    uct_mem_h             rx_memh, tx_memh;
-    uct_cxi_tag_recv_ctx   rctx;
-    uct_cxi_rndv_send_ctx  sctx;
+    uct_mem_h rx_memh, tx_memh;
+    uct_cxi_tag_recv_ctx rctx;
+    uct_cxi_rndv_send_ctx sctx;
 
     do_rndv_zcopy(PAY_LEN, PAY_LEN, TAG, rctx, sctx, rx_buf, tx_buf, rx_memh,
-                 tx_memh);
+                  tx_memh);
 
     EXPECT_EQ(PAY_LEN, rctx.length);
     EXPECT_EQ(UCS_OK, rctx.status);
@@ -198,8 +194,8 @@ UCS_TEST_P(test_cxi_tag_rndv, direct_match_large)
  * Truncation: posted buffer smaller than the rendezvous message.
  *
  * Regression coverage for a real bug found while designing this suite:
- * uct_cxi_iface_issue_rdzv_get() originally computed the software-issued
- * Get's request_len purely from rlength-mlength (the message's own total
+ * uct_cxi_iface_issue_rdzv_get() originally computed the request_len of the
+ * software-issued Get purely from rlength-mlength (the message's own total
  * length), never consulting the posted buffer's actual capacity --
  * confirmed against libfabric's own issue_rdzv_get() (cxip_msg_hpc.c:
  * 369-457), which clamps via req->data_len = MIN(req->recv.ulen, rlength)
@@ -210,13 +206,12 @@ UCS_TEST_P(test_cxi_tag_rndv, direct_match_large)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag_rndv, truncation)
-{
+UCS_TEST_P(test_cxi_tag_rndv, truncation) {
     static const uct_tag_t TAG      = 0xCC33445566778899ULL;
-    static const size_t    RX_LEN   = 256;
-    static const size_t    TX_LEN   = 8192;
-    static const size_t    GUARD_LEN = 4096;
-    static const uint8_t   GUARD_FILL = 0xB6;
+    static const size_t RX_LEN      = 256;
+    static const size_t TX_LEN      = 8192;
+    static const size_t GUARD_LEN   = 4096;
+    static const uint8_t GUARD_FILL = 0xB6;
 
     /* rx_buf is intentionally oversized -- only the first RX_LEN bytes are
      * registered/posted, matching real usage. The bytes past RX_LEN are an
@@ -249,15 +244,14 @@ UCS_TEST_P(test_cxi_tag_rndv, truncation)
     init_rndv_send_ctx(sctx);
 
     uct_iov_t siov;
-    siov.buffer = tx_buf.data();
-    siov.length = TX_LEN;
-    siov.memh   = tx_memh;
-    siov.stride = 0;
-    siov.count  = 1;
+    siov.buffer              = tx_buf.data();
+    siov.length              = TX_LEN;
+    siov.memh                = tx_memh;
+    siov.stride              = 0;
+    siov.count               = 1;
     std::vector<uint8_t> hdr = pack_rndv_hdr(0x2222222222222222ULL, TAG, 2);
-    ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(),
-                                                hdr.size(), &siov, 1,
-                                                0, &sctx.super);
+    ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(),
+                                                &siov, 1, 0, &sctx.super);
     ASSERT_FALSE(UCS_PTR_IS_ERR(sp));
 
     poll_until(rctx.completed);
@@ -291,16 +285,15 @@ UCS_TEST_P(test_cxi_tag_rndv, truncation)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched)
-{
-    static const uct_tag_t TAG     = 0xDD445566778899AAULL;
-    static const size_t    PAY_LEN = 128;
+UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched) {
+    static const uct_tag_t TAG  = 0xDD445566778899AAULL;
+    static const size_t PAY_LEN = 128;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> tx_buf(PAY_LEN, 0x11);
-    uct_mem_h            tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
+    uct_mem_h tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
     uct_cxi_rndv_send_ctx sctx;
     init_rndv_send_ctx(sctx);
 
@@ -323,8 +316,7 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched)
      * assert in uct_ep_tag_rndv_zcopy(). Content doesn't matter here --
      * this test only exercises sender-side cancel bookkeeping and never
      * inspects the reconstructed header. */
-    std::vector<uint8_t> hdr_buf = pack_rndv_hdr(0x5555555555555555ULL, TAG,
-                                                 5);
+    std::vector<uint8_t> hdr_buf = pack_rndv_hdr(0x5555555555555555ULL, TAG, 5);
 
     /* No receiver posted for this tag -- the rendezvous Put lands in the
      * overflow ring and goes through the real unexpected-rendezvous
@@ -359,9 +351,9 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched)
         ucs_status_ptr_t sp2 = uct_ep_tag_rndv_zcopy(ep, TAG, hdr_buf.data(),
                                                      hdr_buf.size(), &siov, 1,
                                                      0, &sctx2.super);
-        ASSERT_FALSE(UCS_PTR_IS_ERR(sp2))
-                << "iteration " << i << ": rndv_zcopy failed -- possible "
-                   "op_pool leak from a prior cancel";
+        ASSERT_FALSE(UCS_PTR_IS_ERR(sp2)) << "iteration " << i
+                                          << ": rndv_zcopy failed -- possible "
+                                             "op_pool leak from a prior cancel";
         ASSERT_UCS_OK(uct_ep_tag_rndv_cancel(ep, sp2));
     }
 
@@ -378,22 +370,21 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag_rndv, multiple_outstanding)
-{
+UCS_TEST_P(test_cxi_tag_rndv, multiple_outstanding) {
     static const size_t N       = 8;
     static const size_t PAY_LEN = 1024;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    std::vector<std::vector<uint8_t> > rx_bufs(N), tx_bufs(N);
-    std::vector<uct_mem_h>             rx_memh(N), tx_memh(N);
-    std::vector<uct_cxi_tag_recv_ctx>  rctx(N);
+    std::vector<std::vector<uint8_t>> rx_bufs(N), tx_bufs(N);
+    std::vector<uct_mem_h> rx_memh(N), tx_memh(N);
+    std::vector<uct_cxi_tag_recv_ctx> rctx(N);
     std::vector<uct_cxi_rndv_send_ctx> sctx(N);
-    std::vector<uct_tag_t>             tags(N);
+    std::vector<uct_tag_t> tags(N);
 
     for (size_t i = 0; i < N; i++) {
-        tags[i]    = 0xEE00000000000000ULL | i;
+        tags[i] = 0xEE00000000000000ULL | i;
         rx_bufs[i].assign(PAY_LEN, 0);
         tx_bufs[i].assign(PAY_LEN, static_cast<uint8_t>(0x10 + i));
 
@@ -418,13 +409,13 @@ UCS_TEST_P(test_cxi_tag_rndv, multiple_outstanding)
         init_rndv_send_ctx(sctx[i]);
 
         uct_iov_t siov;
-        siov.buffer = tx_bufs[i].data();
-        siov.length = PAY_LEN;
-        siov.memh   = tx_memh[i];
-        siov.stride = 0;
-        siov.count  = 1;
-        std::vector<uint8_t> hdr = pack_rndv_hdr(0x3333333333333333ULL,
-                                                 tags[i], 3);
+        siov.buffer              = tx_bufs[i].data();
+        siov.length              = PAY_LEN;
+        siov.memh                = tx_memh[i];
+        siov.stride              = 0;
+        siov.count               = 1;
+        std::vector<uint8_t> hdr = pack_rndv_hdr(0x3333333333333333ULL, tags[i],
+                                                 3);
         ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, tags[i], hdr.data(),
                                                     hdr.size(), &siov, 1, 0,
                                                     &sctx[i].super);
@@ -470,17 +461,16 @@ UCS_TEST_P(test_cxi_tag_rndv, multiple_outstanding)
  * rendezvous Put is guaranteed (by real elapsed time) to have already
  * landed before uct_iface_tag_recv_zcopy ever runs.
  */
-UCS_TEST_P(test_cxi_tag_rndv, delayed_match_get_issued)
-{
-    static const uct_tag_t TAG     = 0xEE55667788990011ULL;
-    static const size_t    PAY_LEN = 512;
-    static const uint8_t   FILL    = 0x3D;
+UCS_TEST_P(test_cxi_tag_rndv, delayed_match_get_issued) {
+    static const uct_tag_t TAG  = 0xEE55667788990011ULL;
+    static const size_t PAY_LEN = 512;
+    static const uint8_t FILL   = 0x3D;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
-    uct_mem_h            tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
+    uct_mem_h tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
     uct_cxi_rndv_send_ctx sctx;
     init_rndv_send_ctx(sctx);
 
@@ -492,16 +482,15 @@ UCS_TEST_P(test_cxi_tag_rndv, delayed_match_get_issued)
     siov.count  = 1;
 
     std::vector<uint8_t> hdr = pack_rndv_hdr(0x4444444444444444ULL, TAG, 4);
-    ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(),
-                                                hdr.size(), &siov, 1,
-                                                0, &sctx.super);
+    ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(),
+                                                &siov, 1, 0, &sctx.super);
     ASSERT_FALSE(UCS_PTR_IS_ERR(sp));
 
     usleep(100000); /* 100 ms, real elapsed time, no progress calls */
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
-    uct_cxi_tag_recv_ctx  rctx;
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
 
     uct_iov_t riov;
@@ -564,13 +553,13 @@ struct rndv_arrival_record {
 struct unexp_arrival {
     bool      rndv;
     uct_tag_t tag;
-    uint64_t  id;     /* rendezvous: req_id; eager: first 8 payload bytes */
+    uint64_t  id; /* rendezvous: req_id; eager: first 8 payload bytes */
 };
 
 struct rndv_arrival_ctx {
     uct_component_h                  component;
     std::vector<rndv_arrival_record> records;
-    std::vector<unexp_arrival>       order;   /* eager and rendezvous alike */
+    std::vector<unexp_arrival>       order; /* eager and rendezvous alike */
 };
 
 ucs_status_t unexp_rndv_eager_cb(void *arg, void *data, size_t length,
@@ -579,8 +568,8 @@ ucs_status_t unexp_rndv_eager_cb(void *arg, void *data, size_t length,
 {
     /* Only the order of arrival is of interest, see unexp_arrival. The
      * payload is not kept: eager_cb must not retain the pointer. */
-    rndv_arrival_ctx *ctx = static_cast<rndv_arrival_ctx *>(arg);
-    unexp_arrival     a   = {false, stag, 0};
+    rndv_arrival_ctx *ctx = static_cast<rndv_arrival_ctx*>(arg);
+    unexp_arrival a       = {false, stag, 0};
 
     if (length >= sizeof(a.id)) {
         memcpy(&a.id, data, sizeof(a.id));
@@ -594,14 +583,14 @@ ucs_status_t unexp_rndv_cb(void *arg, unsigned flags, uint64_t stag,
                            uint64_t remote_addr, size_t length,
                            const void *rkey_buf)
 {
-    rndv_arrival_ctx *ctx = static_cast<rndv_arrival_ctx *>(arg);
+    rndv_arrival_ctx *ctx = static_cast<rndv_arrival_ctx*>(arg);
     rndv_arrival_record rec;
 
     EXPECT_GE(header_length, sizeof(uct_cxi_rndv_hdr_wire_t))
             << "rndv_cb header shorter than a real offload header";
     if (header_length >= sizeof(uct_cxi_rndv_hdr_wire_t)) {
         const uct_cxi_rndv_hdr_wire_t *hdr_w =
-                static_cast<const uct_cxi_rndv_hdr_wire_t *>(header);
+                static_cast<const uct_cxi_rndv_hdr_wire_t*>(header);
         rec.ep_id    = hdr_w->ep_id;
         rec.req_id   = hdr_w->req_id;
         rec.md_index = hdr_w->md_index;
@@ -639,12 +628,14 @@ protected:
          * own init()). */
         uct_test::init();
         m_ctx.component = GetParam()->component;
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, unexp_rndv_eager_cb, unexp_rndv_cb, &m_ctx,
-                &m_ctx)); /* sender   */
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, unexp_rndv_eager_cb, unexp_rndv_cb, &m_ctx,
-                &m_ctx)); /* receiver */
+        m_entities.push_back(uct_test::create_entity(0, NULL,
+                                                     unexp_rndv_eager_cb,
+                                                     unexp_rndv_cb, &m_ctx,
+                                                     &m_ctx)); /* sender   */
+        m_entities.push_back(uct_test::create_entity(0, NULL,
+                                                     unexp_rndv_eager_cb,
+                                                     unexp_rndv_cb, &m_ctx,
+                                                     &m_ctx)); /* receiver */
 
         check_caps_skip(UCT_IFACE_FLAG_TAG_RNDV_ZCOPY);
     }
@@ -659,8 +650,7 @@ protected:
             uct_iface_progress(sender().iface());
             uct_iface_progress(receiver().iface());
         }
-        ASSERT_TRUE(flag) << "condition not met after " << timeout_sec
-                          << " s";
+        ASSERT_TRUE(flag) << "condition not met after " << timeout_sec << " s";
     }
 
     /** Poll sender + receiver progress until at least @a n unexpected
@@ -704,11 +694,11 @@ protected:
     {
         struct pull_ctx {
             uct_completion_t super;
-            volatile bool     fired;
+            volatile bool    fired;
         } pctx;
         memset(&pctx, 0, sizeof(pctx));
-        pctx.super.func = +[](uct_completion_t *self) {
-            reinterpret_cast<pull_ctx *>(self)->fired = true;
+        pctx.super.func   = +[](uct_completion_t *self) {
+            reinterpret_cast<pull_ctx*>(self)->fired = true;
         };
         pctx.super.count  = 1;
         pctx.super.status = UCS_OK;
@@ -777,14 +767,13 @@ protected:
  * (cxi_rma.c's is_rndv rkey routing), independently of this transport's
  * internal matched-receive Get path.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, cold_start)
-{
-    static const uct_tag_t TAG     = 0xF00D000000000001ULL;
-    static const size_t    PAY_LEN = 4096;
-    static const uint8_t   FILL    = 0x6A;
-    static const uint64_t  EP_ID   = 0xABCDEF0123456789ULL;
-    static const uint64_t  REQ_ID  = 0x1122334455667788ULL;
-    static const uint8_t   MD_IDX  = 7;
+UCS_TEST_P(test_cxi_tag_rndv_unexp, cold_start) {
+    static const uct_tag_t TAG   = 0xF00D000000000001ULL;
+    static const size_t PAY_LEN  = 4096;
+    static const uint8_t FILL    = 0x6A;
+    static const uint64_t EP_ID  = 0xABCDEF0123456789ULL;
+    static const uint64_t REQ_ID = 0x1122334455667788ULL;
+    static const uint8_t MD_IDX  = 7;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
@@ -792,17 +781,17 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, cold_start)
     uct_ep_h rep = receiver().ep(0);
 
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
-    uct_mem_h            tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
+    uct_mem_h tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
     uct_cxi_rndv_send_ctx sctx;
     init_rndv_send_ctx(sctx);
 
     std::vector<uint8_t> hdr = pack_rndv_hdr(EP_ID, REQ_ID, MD_IDX);
     uct_iov_t siov;
-    siov.buffer = tx_buf.data();
-    siov.length = PAY_LEN;
-    siov.memh   = tx_memh;
-    siov.stride = 0;
-    siov.count  = 1;
+    siov.buffer         = tx_buf.data();
+    siov.length         = PAY_LEN;
+    siov.memh           = tx_memh;
+    siov.stride         = 0;
+    siov.count          = 1;
     ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(sep, TAG, hdr.data(),
                                                 hdr.size(), &siov, 1, 0,
                                                 &sctx.super);
@@ -819,7 +808,7 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, cold_start)
     EXPECT_EQ(PAY_LEN, rec.length);
 
     std::vector<uint8_t> dst(PAY_LEN, 0);
-    uct_mem_h             dst_memh = reg(receiver(), dst.data(), PAY_LEN);
+    uct_mem_h dst_memh = reg(receiver(), dst.data(), PAY_LEN);
     pull_and_verify(rep, rec, dst, dst_memh, tx_buf);
 
     end_rndv_send(sep, sp, sctx, true);
@@ -846,24 +835,23 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, cold_start)
  * in cxi_tag.h) while the rest hit an already-populated cache -- both cases
  * are exercised without needing to force either one explicitly.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, multiple_same_ep_id_md_index)
-{
-    static const size_t   N       = 6;
-    static const size_t   PAY_LEN = 512;
-    static const uint64_t EP_ID   = 0x99AA99AA99AA99AAULL;
-    static const uint8_t  MD_IDX  = 42;
+UCS_TEST_P(test_cxi_tag_rndv_unexp, multiple_same_ep_id_md_index) {
+    static const size_t N       = 6;
+    static const size_t PAY_LEN = 512;
+    static const uint64_t EP_ID = 0x99AA99AA99AA99AAULL;
+    static const uint8_t MD_IDX = 42;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
     uct_ep_h sep = sender().ep(0);
     uct_ep_h rep = receiver().ep(0);
 
-    std::vector<std::vector<uint8_t> > tx_bufs(N);
-    std::vector<uct_mem_h>             tx_memh(N);
+    std::vector<std::vector<uint8_t>> tx_bufs(N);
+    std::vector<uct_mem_h> tx_memh(N);
     std::vector<uct_cxi_rndv_send_ctx> sctx(N);
-    std::vector<ucs_status_ptr_t>      ops(N);
-    std::vector<uct_tag_t>             tags(N);
-    std::vector<uint64_t>              req_ids(N);
+    std::vector<ucs_status_ptr_t> ops(N);
+    std::vector<uct_tag_t> tags(N);
+    std::vector<uint64_t> req_ids(N);
 
     for (size_t i = 0; i < N; i++) {
         tags[i]    = 0xF00D000000000100ULL | i;
@@ -877,12 +865,12 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, multiple_same_ep_id_md_index)
      * same technique as test_cxi_tag_rndv.multiple_outstanding. */
     for (size_t i = 0; i < N; i++) {
         std::vector<uint8_t> hdr = pack_rndv_hdr(EP_ID, req_ids[i], MD_IDX);
-        uct_iov_t             siov;
-        siov.buffer = tx_bufs[i].data();
-        siov.length = PAY_LEN;
-        siov.memh   = tx_memh[i];
-        siov.stride = 0;
-        siov.count  = 1;
+        uct_iov_t siov;
+        siov.buffer         = tx_bufs[i].data();
+        siov.length         = PAY_LEN;
+        siov.memh           = tx_memh[i];
+        siov.stride         = 0;
+        siov.count          = 1;
         ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(sep, tags[i], hdr.data(),
                                                     hdr.size(), &siov, 1, 0,
                                                     &sctx[i].super);
@@ -899,7 +887,7 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, multiple_same_ep_id_md_index)
      * match records back to sends by tag. */
     for (size_t r = 0; r < N; r++) {
         const rndv_arrival_record &rec = m_ctx.records[r];
-        size_t                     idx = N;
+        size_t idx                     = N;
 
         for (size_t i = 0; i < N; i++) {
             if (tags[i] == rec.tag) {
@@ -907,22 +895,24 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, multiple_same_ep_id_md_index)
                 break;
             }
         }
-        ASSERT_LT(idx, N) << "record " << r << " tag=0x" << std::hex
-                          << rec.tag << " matches no send";
+        ASSERT_LT(idx, N) << "record " << r << " tag=0x" << std::hex << rec.tag
+                          << " matches no send";
 
-        EXPECT_EQ(EP_ID, rec.ep_id)
-                << "record " << r << " (send " << idx << "): ep_id must be "
-                   "identical across every send on this ep";
+        EXPECT_EQ(EP_ID, rec.ep_id) << "record " << r << " (send " << idx
+                                    << "): ep_id must be "
+                                       "identical across every send on this ep";
         EXPECT_EQ(MD_IDX, rec.md_index)
-                << "record " << r << " (send " << idx << "): md_index must "
+                << "record " << r << " (send " << idx
+                << "): md_index must "
                    "be identical across every send on this ep";
         EXPECT_EQ(req_ids[idx], rec.req_id)
-                << "record " << r << " (send " << idx << "): req_id must "
+                << "record " << r << " (send " << idx
+                << "): req_id must "
                    "match this specific send, not some other one";
         EXPECT_EQ(PAY_LEN, rec.length) << "record " << r;
 
         std::vector<uint8_t> dst(PAY_LEN, 0);
-        uct_mem_h             dst_memh = reg(receiver(), dst.data(), PAY_LEN);
+        uct_mem_h dst_memh = reg(receiver(), dst.data(), PAY_LEN);
         pull_and_verify(rep, rec, dst, dst_memh, tx_bufs[idx]);
         dereg(receiver(), dst_memh);
     }
@@ -971,12 +961,11 @@ struct unexp_rndv_send {
  * waiting behind the first rendezvous, and the interface looks at what can be
  * reported -- it must not be tempted by the eager message.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_is_not_reported_before_rendezvous)
-{
-    static const uct_tag_t TAGS[]   = {0xAAA0000000000001ULL,
-                                       0xBBB0000000000002ULL};
-    static const size_t    PAY_LEN  = 4096;
-    static const unsigned  REPEATS  = 20;
+UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_is_not_reported_before_rendezvous) {
+    static const uct_tag_t TAGS[] = {0xAAA0000000000001ULL,
+                                     0xBBB0000000000002ULL};
+    static const size_t PAY_LEN   = 4096;
+    static const unsigned REPEATS = 20;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
@@ -988,12 +977,11 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_is_not_reported_before_rendezvous)
             const uct_tag_t tag1      = TAGS[0] + (i << 8);
             const uct_tag_t eager_tag = (t == 0) ? tag1 : TAGS[1] + (i << 8);
             /* Same tag for all three in the first round: one stream. */
-            const uct_tag_t tag2      = (t == 0) ? tag1 :
-                                        TAGS[0] + (i << 8) + 0x10000;
-            const size_t    before    = m_ctx.order.size();
-            const char     *what      = t ? "other tag" : "same tag";
+            const uct_tag_t tag2      = (t == 0) ? tag1 : tag1 + 0x10000;
+            const size_t before       = m_ctx.order.size();
+            const char *what          = t ? "other tag" : "same tag";
             unexp_rndv_send rs[2];
-            uct_tag_t       rtag[2] = {tag1, tag2};
+            uct_tag_t rtag[2] = {tag1, tag2};
 
             for (unsigned r = 0; r < 2; r++) {
                 rs[r].buf.assign(PAY_LEN, (uint8_t)(0x5C + r));
@@ -1011,13 +999,13 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_is_not_reported_before_rendezvous)
                     continue;
                 }
 
-                unsigned  r = k / 2;
+                unsigned r = k / 2;
                 uct_iov_t siov;
-                siov.buffer = rs[r].buf.data();
-                siov.length = PAY_LEN;
-                siov.memh   = rs[r].memh;
-                siov.stride = 0;
-                siov.count  = 1;
+                siov.buffer              = rs[r].buf.data();
+                siov.length              = PAY_LEN;
+                siov.memh                = rs[r].memh;
+                siov.stride              = 0;
+                siov.count               = 1;
                 std::vector<uint8_t> hdr = pack_rndv_hdr(0x77,
                                                          0x1000 * (r + 1) + i,
                                                          3);
@@ -1040,8 +1028,7 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_is_not_reported_before_rendezvous)
                 } else if (!a.rndv && (a.tag == eager_tag)) {
                     pos_eager = k;
                     EXPECT_EQ(0xE000 + i, a.id);
-                } else if (a.rndv && (a.tag == tag2) &&
-                           (a.id == 0x2000 + i)) {
+                } else if (a.rndv && (a.tag == tag2) && (a.id == 0x2000 + i)) {
                     pos_r2 = k;
                 }
             }
@@ -1097,15 +1084,16 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_is_not_reported_before_rendezvous)
  * without the sender's announce, which the interface then waits for. The
  * receiver's other events are dropped, nothing here goes on to report it.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, receive_matching_a_held_rendezvous_is_refused)
-{
-    static const uct_tag_t TAG     = 0xBEEF1234000000A5ULL;
-    static const size_t    PAY_LEN = 4096;
+UCS_TEST_P(test_cxi_tag_rndv_unexp,
+           receive_matching_a_held_rendezvous_is_refused) {
+    static const uct_tag_t TAG  = 0xBEEF1234000000A5ULL;
+    static const size_t PAY_LEN = 4096;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
-    uct_ep_h         sep    = sender().ep(0);
-    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(), uct_cxi_iface_t);
+    uct_ep_h sep            = sender().ep(0);
+    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
+                                             uct_cxi_iface_t);
 
     unexp_rndv_send rs;
     rs.buf.assign(PAY_LEN, 0x3C);
@@ -1113,21 +1101,21 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, receive_matching_a_held_rendezvous_is_refuse
     init_rndv_send_ctx(rs.ctx);
 
     uct_iov_t siov;
-    siov.buffer = rs.buf.data();
-    siov.length = PAY_LEN;
-    siov.memh   = rs.memh;
-    siov.stride = 0;
-    siov.count  = 1;
+    siov.buffer              = rs.buf.data();
+    siov.length              = PAY_LEN;
+    siov.memh                = rs.memh;
+    siov.stride              = 0;
+    siov.count               = 1;
     std::vector<uint8_t> hdr = pack_rndv_hdr(0x77, 0x1000, 3);
-    void *rop = uct_ep_tag_rndv_zcopy(sep, TAG, hdr.data(), hdr.size(), &siov, 1,
-                                      0, &rs.ctx.super);
+    void *rop = uct_ep_tag_rndv_zcopy(sep, TAG, hdr.data(), hdr.size(), &siov,
+                                      1, 0, &rs.ctx.super);
     ASSERT_FALSE(UCS_PTR_IS_ERR(rop));
 
     usleep(200000); /* it has landed, the receiver has not looked */
 
     union c_event arrival;
-    bool          found    = false;
-    ucs_time_t    deadline = ucs_get_time() + ucs_time_from_sec(2.0);
+    bool found          = false;
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(2.0);
     while (!found && (ucs_get_time() < deadline)) {
         const union c_event *ev;
         while ((ev = cxi_eq_get_event(riface->rx_eq.evtq)) != NULL) {
@@ -1149,8 +1137,8 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, receive_matching_a_held_rendezvous_is_refuse
     EXPECT_TRUE(m_ctx.records.empty());
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
-    uct_iov_t            iov;
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_iov_t iov;
     iov.buffer = rx_buf.data();
     iov.length = PAY_LEN;
     iov.memh   = rx_memh;
@@ -1162,13 +1150,17 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, receive_matching_a_held_rendezvous_is_refuse
         uct_tag_t            tag, mask;
         ucs_status_t         expect;
     } recvs[] = {
-        {{}, TAG,               UCS_MASK(64),     UCS_ERR_NO_RESOURCE}, /* exact */
-        {{}, TAG ^ 0xFF00,      0xFFFFFFFF000000FFULL,
-                                                  UCS_ERR_NO_RESOURCE}, /* masked */
-        {{}, 0,                 0,                UCS_ERR_NO_RESOURCE}, /* any */
-        {{}, TAG ^ 0x10,        UCS_MASK(64),     UCS_OK},              /* other tag */
-        {{}, TAG ^ 0x1000000000, 0xFFFFFFFF000000FFULL,
-                                                  UCS_OK}               /* other tag, masked */
+        {{}, TAG, UCS_MASK(64), UCS_ERR_NO_RESOURCE}, /* exact */
+        {{},
+         TAG ^ 0xFF00,
+         0xFFFFFFFF000000FFULL,
+         UCS_ERR_NO_RESOURCE}, /* masked */
+        {{}, 0, 0, UCS_ERR_NO_RESOURCE}, /* any */
+        {{}, TAG ^ 0x10, UCS_MASK(64), UCS_OK}, /* other tag */
+        {{},
+         TAG ^ 0x1000000000,
+         0xFFFFFFFF000000FFULL,
+         UCS_OK} /* other tag, masked */
     };
 
     for (recv_t &r : recvs) {
@@ -1198,17 +1190,16 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, receive_matching_a_held_rendezvous_is_refuse
  * with the right source address (every payload is checked through its own
  * pull).
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, many_rendezvous_reported_in_send_order)
-{
-    static const unsigned N       = 64;
-    static const size_t   PAY_LEN = 2048;
+UCS_TEST_P(test_cxi_tag_rndv_unexp, many_rendezvous_reported_in_send_order) {
+    static const unsigned N     = 64;
+    static const size_t PAY_LEN = 2048;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
     uct_ep_h sep = sender().ep(0);
     uct_ep_h rep = receiver().ep(0);
 
-    std::vector<unexp_rndv_send *> sends;
+    std::vector<unexp_rndv_send*> sends;
     for (unsigned i = 0; i < N; i++) {
         unexp_rndv_send *rs = new unexp_rndv_send();
         rs->buf.assign(PAY_LEN, (uint8_t)(i + 1));
@@ -1216,16 +1207,15 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, many_rendezvous_reported_in_send_order)
         init_rndv_send_ctx(rs->ctx);
 
         uct_iov_t siov;
-        siov.buffer = rs->buf.data();
-        siov.length = PAY_LEN;
-        siov.memh   = rs->memh;
-        siov.stride = 0;
-        siov.count  = 1;
+        siov.buffer              = rs->buf.data();
+        siov.length              = PAY_LEN;
+        siov.memh                = rs->memh;
+        siov.stride              = 0;
+        siov.count               = 1;
         std::vector<uint8_t> hdr = pack_rndv_hdr(0x88, i, 5);
 
         rs->op = uct_ep_tag_rndv_zcopy(sep, 0xC0DE000000000000ULL, hdr.data(),
-                                       hdr.size(), &siov, 1, 0,
-                                       &rs->ctx.super);
+                                       hdr.size(), &siov, 1, 0, &rs->ctx.super);
         ASSERT_FALSE(UCS_PTR_IS_ERR(rs->op));
         sends.push_back(rs);
     }
@@ -1239,7 +1229,7 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, many_rendezvous_reported_in_send_order)
 
     for (unsigned i = 0; i < N; i++) {
         std::vector<uint8_t> dst(PAY_LEN, 0);
-        uct_mem_h            dmemh = reg(receiver(), dst.data(), PAY_LEN);
+        uct_mem_h dmemh = reg(receiver(), dst.data(), PAY_LEN);
         pull_and_verify(rep, m_ctx.records[i], dst, dmemh, sends[i]->buf);
         end_rndv_send(sep, sends[i]->op, sends[i]->ctx, true);
         dereg(receiver(), dmemh);
@@ -1264,11 +1254,10 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, many_rendezvous_reported_in_send_order)
  * lands at every point from before the message arrives to well after it was
  * reported, including the windows where the address read is in flight.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive)
-{
+UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive) {
     static const unsigned ITERS   = 200;
     static const unsigned MAX_LAG = 50;
-    static const size_t   PAY_LEN = 4096;
+    static const size_t PAY_LEN   = 4096;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
@@ -1278,8 +1267,8 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive)
     unsigned to_receive = 0, to_report = 0, reported_first = 0;
 
     for (unsigned i = 0; i < ITERS; i++) {
-        const uct_tag_t tag  = 0xBEEF000000000000ULL | i;
-        const uint8_t   fill = (uint8_t)(i + 1);
+        const uct_tag_t tag = 0xBEEF000000000000ULL | i;
+        const uint8_t fill  = (uint8_t)(i + 1);
 
         auto reported = [&]() -> const rndv_arrival_record * {
             for (size_t k = 0; k < m_ctx.records.size(); k++) {
@@ -1296,15 +1285,15 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive)
         init_rndv_send_ctx(sctx);
 
         uct_iov_t siov;
-        siov.buffer = tx_buf.data();
-        siov.length = PAY_LEN;
-        siov.memh   = tx_memh;
-        siov.stride = 0;
-        siov.count  = 1;
+        siov.buffer              = tx_buf.data();
+        siov.length              = PAY_LEN;
+        siov.memh                = tx_memh;
+        siov.stride              = 0;
+        siov.count               = 1;
         std::vector<uint8_t> hdr = pack_rndv_hdr(0x99, i, 2);
-        ucs_status_ptr_t op = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(),
-                                                    hdr.size(), &siov, 1, 0,
-                                                    &sctx.super);
+        ucs_status_ptr_t op      = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(),
+                                                         hdr.size(), &siov, 1, 0,
+                                                         &sctx.super);
         ASSERT_FALSE(UCS_PTR_IS_ERR(op));
 
         for (unsigned lag = 0; lag < (i % MAX_LAG); lag++) {
@@ -1324,11 +1313,11 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive)
             reported_first++;
         } else {
             uct_iov_t riov;
-            riov.buffer = rx_buf.data();
-            riov.length = PAY_LEN;
-            riov.memh   = rx_memh;
-            riov.stride = 0;
-            riov.count  = 1;
+            riov.buffer         = rx_buf.data();
+            riov.length         = PAY_LEN;
+            riov.memh           = rx_memh;
+            riov.stride         = 0;
+            riov.count          = 1;
             /* Refused while the rendezvous is held for its address read: UCP
              * would match the receive to it in software when reported. */
             ucs_status_t status = uct_iface_tag_recv_zcopy(receiver().iface(),
@@ -1359,13 +1348,13 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive)
         const rndv_arrival_record *rec = reported();
         if (rctx.completed) {
             to_receive++;
-            EXPECT_TRUE(rec == NULL)
-                    << "iteration " << i << ": delivered to the receive AND "
-                       "reported to UCP";
+            EXPECT_TRUE(rec == NULL) << "iteration " << i
+                                     << ": delivered to the receive AND "
+                                        "reported to UCP";
             EXPECT_EQ(UCS_OK, rctx.status);
             for (size_t b = 0; b < PAY_LEN; b++) {
-                ASSERT_EQ(fill, rx_buf[b]) << "iteration " << i << " byte "
-                                           << b;
+                ASSERT_EQ(fill, rx_buf[b])
+                        << "iteration " << i << " byte " << b;
             }
         } else {
             to_report++;
@@ -1404,11 +1393,10 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, rendezvous_vs_posted_receive)
  * varying time later. The receive takes one of the two at most; every other
  * must be reported, once, and in the order sent if both are.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive)
-{
+UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive) {
     static const unsigned ITERS   = 100;
     static const unsigned MAX_LAG = 50;
-    static const size_t   PAY_LEN = 4096;
+    static const size_t PAY_LEN   = 4096;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
@@ -1416,9 +1404,9 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive)
     uct_ep_h rep = receiver().ep(0);
 
     for (unsigned i = 0; i < ITERS; i++) {
-        const uct_tag_t tag    = 0xCAFE000000000000ULL | i;
-        const size_t    before = m_ctx.order.size();
-        const size_t    rbefore = m_ctx.records.size();
+        const uct_tag_t tag  = 0xCAFE000000000000ULL | i;
+        const size_t before  = m_ctx.order.size();
+        const size_t rbefore = m_ctx.records.size();
 
         std::vector<uint8_t> tx_buf(PAY_LEN, (uint8_t)(i + 1));
         uct_mem_h tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
@@ -1426,19 +1414,19 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive)
         init_rndv_send_ctx(sctx);
 
         uct_iov_t siov;
-        siov.buffer = tx_buf.data();
-        siov.length = PAY_LEN;
-        siov.memh   = tx_memh;
-        siov.stride = 0;
-        siov.count  = 1;
+        siov.buffer              = tx_buf.data();
+        siov.length              = PAY_LEN;
+        siov.memh                = tx_memh;
+        siov.stride              = 0;
+        siov.count               = 1;
         std::vector<uint8_t> hdr = pack_rndv_hdr(0x99, i, 2);
-        ucs_status_ptr_t op = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(),
-                                                    hdr.size(), &siov, 1, 0,
-                                                    &sctx.super);
+        ucs_status_ptr_t op      = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(),
+                                                         hdr.size(), &siov, 1, 0,
+                                                         &sctx.super);
         ASSERT_FALSE(UCS_PTR_IS_ERR(op));
         uint64_t marker = 0xE000 + i;
-        ASSERT_UCS_OK(uct_ep_tag_eager_short(sep, tag, &marker,
-                                             sizeof(marker)));
+        ASSERT_UCS_OK(
+                uct_ep_tag_eager_short(sep, tag, &marker, sizeof(marker)));
 
         for (unsigned lag = 0; lag < (i % MAX_LAG); lag++) {
             uct_iface_progress(sender().iface());
@@ -1452,11 +1440,11 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive)
         rctx.super.tag_consumed_cb = uct_cxi_tag_consumed_cb;
         rctx.super.completed_cb    = uct_cxi_tag_completed_cb;
         uct_iov_t riov;
-        riov.buffer = rx_buf.data();
-        riov.length = PAY_LEN;
-        riov.memh   = rx_memh;
-        riov.stride = 0;
-        riov.count  = 1;
+        riov.buffer              = rx_buf.data();
+        riov.length              = PAY_LEN;
+        riov.memh                = rx_memh;
+        riov.stride              = 0;
+        riov.count               = 1;
         /* Refused while the rendezvous is held (UCP would match it in
          * software): then both messages are reported. */
         ucs_status_t post_status = uct_iface_tag_recv_zcopy(receiver().iface(),
@@ -1491,7 +1479,8 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive)
         }
         if (reports == 2) {
             EXPECT_TRUE(m_ctx.order[before].rndv)
-                    << "iteration " << i << ": the eager message was "
+                    << "iteration " << i
+                    << ": the eager message was "
                        "reported ahead of the rendezvous sent before it";
         }
 
@@ -1533,10 +1522,9 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, eager_behind_rendezvous_taken_by_receive)
  * kind. That one must be reported to UCP once, intact, and the receive must
  * have got the other one intact. Both send orders are tried.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
-{
-    static const unsigned ROUNDS  = 10;
-    static const size_t   PAY_LEN = 4096;
+UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind) {
+    static const unsigned ROUNDS = 10;
+    static const size_t PAY_LEN  = 4096;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
@@ -1545,13 +1533,12 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
 
     for (unsigned rndv_first = 0; rndv_first < 2; rndv_first++) {
         for (unsigned i = 0; i < ROUNDS; i++) {
-            const uct_tag_t tag     = 0xD00D000000000000ULL |
-                                      (rndv_first << 16) | i;
-            const uint64_t  marker  = 0xE000 + i;
-            const size_t    before  = m_ctx.order.size();
-            const size_t    rbefore = m_ctx.records.size();
-            const char     *what    = rndv_first ? "rendezvous first" :
-                                                   "eager first";
+            const uct_tag_t tag = 0xD00D000000000000ULL | (rndv_first << 16) |
+                                  i;
+            const uint64_t marker = 0xE000 + i;
+            const size_t before   = m_ctx.order.size();
+            const size_t rbefore  = m_ctx.records.size();
+            const char *what = rndv_first ? "rendezvous first" : "eager first";
 
             std::vector<uint8_t> tx_buf(PAY_LEN, (uint8_t)(i + 1));
             uct_mem_h tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
@@ -1559,11 +1546,11 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
             init_rndv_send_ctx(sctx);
 
             uct_iov_t siov;
-            siov.buffer = tx_buf.data();
-            siov.length = PAY_LEN;
-            siov.memh   = tx_memh;
-            siov.stride = 0;
-            siov.count  = 1;
+            siov.buffer              = tx_buf.data();
+            siov.length              = PAY_LEN;
+            siov.memh                = tx_memh;
+            siov.stride              = 0;
+            siov.count               = 1;
             std::vector<uint8_t> hdr = pack_rndv_hdr(0x99, i, 2);
 
             ucs_status_ptr_t op = NULL;
@@ -1572,9 +1559,8 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
                     ASSERT_UCS_OK(uct_ep_tag_eager_short(sep, tag, &marker,
                                                          sizeof(marker)));
                 } else {
-                    op = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(),
-                                               hdr.size(), &siov, 1, 0,
-                                               &sctx.super);
+                    op = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(), hdr.size(),
+                                               &siov, 1, 0, &sctx.super);
                     ASSERT_FALSE(UCS_PTR_IS_ERR(op));
                 }
             }
@@ -1619,11 +1605,10 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
             }
 
             ASSERT_TRUE(rctx.completed) << what << " round " << i
-                    << ": the receive got neither message";
+                                        << ": the receive got neither message";
             ASSERT_EQ(before + 1, m_ctx.order.size())
                     << what << " round " << i << ": the other message was "
-                    << "reported " << (m_ctx.order.size() - before)
-                    << " times";
+                    << "reported " << (m_ctx.order.size() - before) << " times";
             const unexp_arrival &a = m_ctx.order[before];
 
             if (a.rndv) {
@@ -1641,7 +1626,8 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
                 dereg(receiver(), dmemh);
             } else {
                 /* The receive got the rendezvous. */
-                EXPECT_EQ(marker, a.id) << what << " round " << i
+                EXPECT_EQ(marker, a.id)
+                        << what << " round " << i
                         << ": eager message reported with the wrong data";
                 EXPECT_EQ(rbefore, m_ctx.records.size());
                 EXPECT_EQ(PAY_LEN, rctx.length) << what << " " << i;
@@ -1665,18 +1651,17 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, search_delete_finds_the_other_kind)
  * reported in the order it was sent (its own tag, same sender), whatever the
  * others do, every message once, and the pull of each has to give its data.
  */
-UCS_TEST_P(test_cxi_tag_rndv_unexp, many_streams_each_in_order)
-{
+UCS_TEST_P(test_cxi_tag_rndv_unexp, many_streams_each_in_order) {
     static const unsigned TAGS    = 8;
     static const unsigned PER_TAG = 8;
-    static const size_t   PAY_LEN = 1024;
+    static const size_t PAY_LEN   = 1024;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(receiver(), 0, sender());
     uct_ep_h sep = sender().ep(0);
     uct_ep_h rep = receiver().ep(0);
 
-    std::vector<unexp_rndv_send *> sends;
+    std::vector<unexp_rndv_send*> sends;
     for (unsigned n = 0; n < PER_TAG; n++) {
         for (unsigned t = 0; t < TAGS; t++) {
             const uct_tag_t tag = 0xA5A5000000000000ULL | t;
@@ -1686,11 +1671,11 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, many_streams_each_in_order)
             init_rndv_send_ctx(rs->ctx);
 
             uct_iov_t siov;
-            siov.buffer = rs->buf.data();
-            siov.length = PAY_LEN;
-            siov.memh   = rs->memh;
-            siov.stride = 0;
-            siov.count  = 1;
+            siov.buffer              = rs->buf.data();
+            siov.length              = PAY_LEN;
+            siov.memh                = rs->memh;
+            siov.stride              = 0;
+            siov.count               = 1;
             /* req_id: the tag and the position in its stream */
             std::vector<uint8_t> hdr = pack_rndv_hdr(0x66, t * 1000 + n, 4);
             rs->op = uct_ep_tag_rndv_zcopy(sep, tag, hdr.data(), hdr.size(),
@@ -1716,7 +1701,7 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp, many_streams_each_in_order)
         const unsigned t = m_ctx.records[i].tag & 0xff;
         const unsigned n = m_ctx.records[i].req_id % 1000;
         std::vector<uint8_t> dst(PAY_LEN, 0);
-        uct_mem_h            dmemh = reg(receiver(), dst.data(), PAY_LEN);
+        uct_mem_h dmemh = reg(receiver(), dst.data(), PAY_LEN);
         pull_and_verify(rep, m_ctx.records[i], dst, dmemh,
                         sends[n * TAGS + t]->buf);
         dereg(receiver(), dmemh);
@@ -1752,40 +1737,43 @@ protected:
     void init() override
     {
         test_cxi_tag_rndv_unexp::init();
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, unexp_rndv_eager_cb, unexp_rndv_cb, &m_ctx,
-                &m_ctx)); /* second sender */
+        m_entities.push_back(
+                uct_test::create_entity(0, NULL, unexp_rndv_eager_cb,
+                                        unexp_rndv_cb, &m_ctx,
+                                        &m_ctx)); /* second sender */
     }
 
-    entity &sender2() { return m_entities.at(2); }
+    entity &sender2()
+    {
+        return m_entities.at(2);
+    }
 };
 
-UCS_TEST_P(test_cxi_tag_rndv_unexp_two_senders, each_sender_keeps_its_header)
-{
-    static const size_t   PAY_LEN = 256;
+UCS_TEST_P(test_cxi_tag_rndv_unexp_two_senders, each_sender_keeps_its_header) {
+    static const size_t PAY_LEN   = 256;
     static const uint64_t TAG_A   = 0xA000000000000001ULL;
     static const uint64_t TAG_B   = 0xB000000000000002ULL;
     static const uint64_t EP_ID_A = 0xAAAA0000AAAA0001ULL;
     static const uint64_t EP_ID_B = 0xBBBB0000BBBB0002ULL;
     static const uint64_t REQ_A   = 0x1111111111111111ULL;
     static const uint64_t REQ_B   = 0x2222222222222222ULL;
-    static const uint8_t  MD_A    = 3;
-    static const uint8_t  MD_B    = 9;
+    static const uint8_t MD_A     = 3;
+    static const uint8_t MD_B     = 9;
 
     cxi_connect(sender(), 0, receiver());
     cxi_connect(sender2(), 0, receiver());
 
     std::vector<uint8_t> tx_a(PAY_LEN, 0xAA), tx_b(PAY_LEN, 0xBB);
-    uct_mem_h            memh_a = reg(sender(), tx_a.data(), PAY_LEN);
-    uct_mem_h            memh_b = reg(sender2(), tx_b.data(), PAY_LEN);
+    uct_mem_h memh_a = reg(sender(), tx_a.data(), PAY_LEN);
+    uct_mem_h memh_b = reg(sender2(), tx_b.data(), PAY_LEN);
     uct_cxi_rndv_send_ctx sctx_a, sctx_b;
     init_rndv_send_ctx(sctx_a);
     init_rndv_send_ctx(sctx_b);
 
     std::vector<uint8_t> hdr_a = pack_rndv_hdr(EP_ID_A, REQ_A, MD_A);
     std::vector<uint8_t> hdr_b = pack_rndv_hdr(EP_ID_B, REQ_B, MD_B);
-    uct_iov_t iov_a = {tx_a.data(), PAY_LEN, memh_a, 0, 1};
-    uct_iov_t iov_b = {tx_b.data(), PAY_LEN, memh_b, 0, 1};
+    uct_iov_t iov_a            = {tx_a.data(), PAY_LEN, memh_a, 0, 1};
+    uct_iov_t iov_b            = {tx_b.data(), PAY_LEN, memh_b, 0, 1};
 
     ucs_status_ptr_t op_a = uct_ep_tag_rndv_zcopy(sender().ep(0), TAG_A,
                                                   hdr_a.data(), hdr_a.size(),
@@ -1809,8 +1797,8 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp_two_senders, each_sender_keeps_its_header)
 
     for (const rndv_arrival_record &rec : m_ctx.records) {
         const bool is_a = (rec.tag == TAG_A);
-        ASSERT_TRUE(is_a || (rec.tag == TAG_B)) << "unknown tag 0x" << std::hex
-                                                << rec.tag;
+        ASSERT_TRUE(is_a || (rec.tag == TAG_B))
+                << "unknown tag 0x" << std::hex << rec.tag;
         EXPECT_EQ(is_a ? EP_ID_A : EP_ID_B, rec.ep_id)
                 << "arrival for tag 0x" << std::hex << rec.tag
                 << " was given another sender's ep_id";
@@ -1831,4 +1819,3 @@ UCS_TEST_P(test_cxi_tag_rndv_unexp_two_senders, each_sender_keeps_its_header)
 }
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_tag_rndv_unexp_two_senders, cxi)
-

@@ -35,9 +35,9 @@ struct uct_cxi_am_recv_ctx {
 static ucs_status_t
 uct_cxi_am_handler(void *arg, void *data, size_t length, unsigned flags)
 {
-    uct_cxi_am_recv_ctx *ctx = static_cast<uct_cxi_am_recv_ctx *>(arg);
-    ctx->data.assign(static_cast<uint8_t *>(data),
-                     static_cast<uint8_t *>(data) + length);
+    uct_cxi_am_recv_ctx *ctx = static_cast<uct_cxi_am_recv_ctx*>(arg);
+    ctx->data.assign(static_cast<uint8_t*>(data),
+                     static_cast<uint8_t*>(data) + length);
     ctx->fired = true;
     return UCS_OK;
 }
@@ -75,11 +75,10 @@ protected:
      * Also drains the sender EP's outstanding ops so ep_flush eventually
      * returns UCS_OK (needed for back-to-back sends in multi tests).
      */
-    void poll_am(uct_ep_h ep, uct_cxi_am_recv_ctx &ctx,
-                 double timeout_sec = 5.0)
+    void
+    poll_am(uct_ep_h ep, uct_cxi_am_recv_ctx &ctx, double timeout_sec = 5.0)
     {
-        ucs_time_t deadline = ucs_get_time() +
-                              ucs_time_from_sec(timeout_sec);
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(timeout_sec);
 
         while (!ctx.fired && ucs_get_time() < deadline) {
             uct_iface_progress(sender().iface());
@@ -94,8 +93,7 @@ protected:
         do {
             uct_iface_progress(sender().iface());
             status = uct_ep_flush(ep, 0, NULL);
-        } while (status == UCS_INPROGRESS &&
-                 ucs_get_time() < deadline);
+        } while (status == UCS_INPROGRESS && ucs_get_time() < deadline);
     }
 };
 

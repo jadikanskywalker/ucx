@@ -14,7 +14,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_tag.h"
@@ -46,17 +46,16 @@ protected:
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag, direct_match_short)
-{
-    static const uct_tag_t TAG     = 0x1122334455667788ULL;
-    static const size_t    PAY_LEN = 64;
-    static const uint8_t   FILL    = 0xA5;
+UCS_TEST_P(test_cxi_tag, direct_match_short) {
+    static const uct_tag_t TAG  = 0x1122334455667788ULL;
+    static const size_t PAY_LEN = 64;
+    static const uint8_t FILL   = 0xA5;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -69,8 +68,7 @@ UCS_TEST_P(test_cxi_tag, direct_match_short)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
     ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, TAG, tx_buf.data(), PAY_LEN));
@@ -79,7 +77,8 @@ UCS_TEST_P(test_cxi_tag, direct_match_short)
     EXPECT_TRUE(rctx.consumed);
 
     EXPECT_EQ(TAG, rctx.stag);
-    EXPECT_EQ(0ULL, rctx.imm) << "eager_short has no imm parameter (implicit 0)";
+    EXPECT_EQ(0ULL, rctx.imm)
+            << "eager_short has no imm parameter (implicit 0)";
     EXPECT_EQ(PAY_LEN, rctx.length);
     EXPECT_EQ(UCS_OK, rctx.status);
     for (size_t i = 0; i < PAY_LEN; i++) {
@@ -90,18 +89,17 @@ UCS_TEST_P(test_cxi_tag, direct_match_short)
     flush_ep(sender(), ep);
 }
 
-UCS_TEST_P(test_cxi_tag, direct_match_bcopy)
-{
-    static const uct_tag_t TAG     = 0x2233445566778899ULL;
-    static const uint64_t  IMM     = 0xCAFEBABEULL;
-    static const size_t    PAY_LEN = 4096;
-    static const uint8_t   FILL    = 0x5A;
+UCS_TEST_P(test_cxi_tag, direct_match_bcopy) {
+    static const uct_tag_t TAG  = 0x2233445566778899ULL;
+    static const uint64_t IMM   = 0xCAFEBABEULL;
+    static const size_t PAY_LEN = 4096;
+    static const uint8_t FILL   = 0x5A;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -114,12 +112,14 @@ UCS_TEST_P(test_cxi_tag, direct_match_bcopy)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
-    struct { uint8_t fill; size_t len; } arg = {FILL, PAY_LEN};
+    struct {
+        uint8_t fill;
+        size_t  len;
+    } arg     = {FILL, PAY_LEN};
     auto pack = [](void *dst, void *a) -> size_t {
-        auto *p = static_cast<decltype(arg) *>(a);
+        auto *p = static_cast<decltype(arg)*>(a);
         memset(dst, p->fill, p->len);
         return p->len;
     };
@@ -142,18 +142,17 @@ UCS_TEST_P(test_cxi_tag, direct_match_bcopy)
     flush_ep(sender(), ep);
 }
 
-UCS_TEST_P(test_cxi_tag, direct_match_zcopy)
-{
-    static const uct_tag_t TAG     = 0x33445566778899AAULL;
-    static const uint64_t  IMM     = 0xDEADBEEFULL;
-    static const size_t    PAY_LEN = 8192;
-    static const uint8_t   FILL    = 0x3C;
+UCS_TEST_P(test_cxi_tag, direct_match_zcopy) {
+    static const uct_tag_t TAG  = 0x33445566778899AAULL;
+    static const uint64_t IMM   = 0xDEADBEEFULL;
+    static const size_t PAY_LEN = 8192;
+    static const uint8_t FILL   = 0x3C;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -170,7 +169,7 @@ UCS_TEST_P(test_cxi_tag, direct_match_zcopy)
                                            &rctx.super));
 
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
-    uct_mem_h            tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
+    uct_mem_h tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
 
     uct_iov_t siov;
     siov.buffer = tx_buf.data();
@@ -204,11 +203,10 @@ UCS_TEST_P(test_cxi_tag, direct_match_zcopy)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag, unexpected_short)
-{
-    static const uct_tag_t TAG     = 0x445566778899AABBULL;
-    static const size_t    PAY_LEN = 48;
-    static const uint8_t   FILL    = 0x77;
+UCS_TEST_P(test_cxi_tag, unexpected_short) {
+    static const uct_tag_t TAG  = 0x445566778899AABBULL;
+    static const size_t PAY_LEN = 48;
+    static const uint8_t FILL   = 0x77;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -228,19 +226,21 @@ UCS_TEST_P(test_cxi_tag, unexpected_short)
     flush_ep(sender(), ep);
 }
 
-UCS_TEST_P(test_cxi_tag, unexpected_bcopy)
-{
-    static const uct_tag_t TAG     = 0x5566778899AABBCCULL;
-    static const uint64_t  IMM     = 0x1234ULL;
-    static const size_t    PAY_LEN = 2048;
-    static const uint8_t   FILL    = 0x99;
+UCS_TEST_P(test_cxi_tag, unexpected_bcopy) {
+    static const uct_tag_t TAG  = 0x5566778899AABBCCULL;
+    static const uint64_t IMM   = 0x1234ULL;
+    static const size_t PAY_LEN = 2048;
+    static const uint8_t FILL   = 0x99;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    struct { uint8_t fill; size_t len; } arg = {FILL, PAY_LEN};
+    struct {
+        uint8_t fill;
+        size_t  len;
+    } arg     = {FILL, PAY_LEN};
     auto pack = [](void *dst, void *a) -> size_t {
-        auto *p = static_cast<decltype(arg) *>(a);
+        auto *p = static_cast<decltype(arg)*>(a);
         memset(dst, p->fill, p->len);
         return p->len;
     };
@@ -266,13 +266,12 @@ UCS_TEST_P(test_cxi_tag, unexpected_bcopy)
  * A tag_eager_short is tracked until its ACK, like every other send (see
  * test_cxi_am.am_short_tracked_until_ack).
  */
-UCS_TEST_P(test_cxi_tag, tag_eager_short_tracked_until_ack)
-{
+UCS_TEST_P(test_cxi_tag, tag_eager_short_tracked_until_ack) {
     static const uct_tag_t TAG = 0x1357924680ABCDEFULL;
 
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h         ep     = sender().ep(0);
-    uct_cxi_ep_t    *cep    = ucs_derived_of(ep, uct_cxi_ep_t);
+    uct_ep_h ep             = sender().ep(0);
+    uct_cxi_ep_t *cep       = ucs_derived_of(ep, uct_cxi_ep_t);
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
 
     uint8_t payload[16] = {};
@@ -299,15 +298,13 @@ UCS_TEST_P(test_cxi_tag, tag_eager_short_tracked_until_ack)
  * copy), so every message must still arrive intact and with its own tag and
  * immediate even though later arrivals are landing next to it.
  */
-UCS_TEST_P(test_cxi_tag, unexpected_burst_sizes)
-{
-    static const uct_tag_t TAG_BASE = 0x7700000000000000ULL;
+UCS_TEST_P(test_cxi_tag, unexpected_burst_sizes) {
+    static const uct_tag_t TAG_BASE   = 0x7700000000000000ULL;
     /* bcopy is limited to the bounce buffer size, zcopy goes up to the eager
      * limit. */
-    static const size_t    BCOPY_SIZES[] = {1, 100, 1024, 8192};
-    const size_t           max_zcopy =
-            sender().iface_attr().cap.tag.eager.max_zcopy;
-    const size_t           ZCOPY_SIZES[] = {max_zcopy / 2, max_zcopy};
+    static const size_t BCOPY_SIZES[] = {1, 100, 1024, 8192};
+    const size_t max_zcopy     = sender().iface_attr().cap.tag.eager.max_zcopy;
+    const size_t ZCOPY_SIZES[] = {max_zcopy / 2, max_zcopy};
 
     struct sent_msg {
         uct_tag_t            tag;
@@ -334,9 +331,12 @@ UCS_TEST_P(test_cxi_tag, unexpected_burst_sizes)
     for (size_t len : BCOPY_SIZES) {
         sent.push_back(make_msg(len));
         sent_msg &m = sent.back();
-        struct { const uint8_t *src; size_t len; } arg = {m.data.data(), len};
+        struct {
+            const uint8_t *src;
+            size_t        len;
+        } arg     = {m.data.data(), len};
         auto pack = [](void *dst, void *a) -> size_t {
-            auto *p = static_cast<decltype(arg) *>(a);
+            auto *p = static_cast<decltype(arg)*>(a);
             memcpy(dst, p->src, p->len);
             return p->len;
         };
@@ -348,7 +348,7 @@ UCS_TEST_P(test_cxi_tag, unexpected_burst_sizes)
     for (size_t len : ZCOPY_SIZES) {
         sent.push_back(make_msg(len));
         sent_msg &m = sent.back();
-        m.memh = reg(sender(), m.data.data(), len);
+        m.memh      = reg(sender(), m.data.data(), len);
         uct_iov_t iov;
         iov.buffer = m.data.data();
         iov.length = len;
@@ -380,9 +380,8 @@ UCS_TEST_P(test_cxi_tag, unexpected_burst_sizes)
         ASSERT_NE(nullptr, got) << "message with tag 0x" << std::hex << m.tag
                                 << " never delivered";
         EXPECT_EQ(m.tag ^ 0xFF, got->imm);
-        EXPECT_EQ(m.data, got->data)
-                << "payload mismatch for " << std::dec << m.data.size()
-                << "-byte message";
+        EXPECT_EQ(m.data, got->data) << "payload mismatch for " << std::dec
+                                     << m.data.size() << "-byte message";
     }
 
     flush_ep(sender(), ep);
@@ -422,12 +421,11 @@ UCS_TEST_P(test_cxi_tag, unexpected_burst_sizes)
  * whether eager_cb also spuriously fires -- that is the other, already-
  * understood bug, not what this test is checking.
  */
-UCS_TEST_P(test_cxi_tag, delayed_match_data_copy)
-{
-    static const uct_tag_t TAG     = 0x1122334455667788ULL;
-    static const size_t    PAY_LEN = 64;
-    static const uint8_t   FILL    = 0x5C;
-    static const uint8_t   SENTINEL = 0xEE; /* != FILL, so leftover sentinel
+UCS_TEST_P(test_cxi_tag, delayed_match_data_copy) {
+    static const uct_tag_t TAG    = 0x1122334455667788ULL;
+    static const size_t PAY_LEN   = 64;
+    static const uint8_t FILL     = 0x5C;
+    static const uint8_t SENTINEL = 0xEE; /* != FILL, so leftover sentinel
                                                * bytes are unambiguous */
 
     cxi_connect(sender(), 0, receiver());
@@ -443,7 +441,7 @@ UCS_TEST_P(test_cxi_tag, delayed_match_data_copy)
     usleep(100000); /* 100 ms */
 
     std::vector<uint8_t> rx_buf(PAY_LEN, SENTINEL);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -456,8 +454,7 @@ UCS_TEST_P(test_cxi_tag, delayed_match_data_copy)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
     poll_until(rctx.completed);
 
@@ -465,11 +462,12 @@ UCS_TEST_P(test_cxi_tag, delayed_match_data_copy)
     EXPECT_EQ(PAY_LEN, rctx.length);
     EXPECT_EQ(UCS_OK, rctx.status);
     for (size_t i = 0; i < PAY_LEN; i++) {
-        EXPECT_EQ(FILL, rx_buf[i])
-                << "byte " << i << " mismatch -- rx_buf still holds the "
-                   "SENTINEL fill (0x" << std::hex << (unsigned)SENTINEL
-                << std::dec << ") if the delayed-match completion never "
-                   "actually copied the data in";
+        EXPECT_EQ(FILL, rx_buf[i]) << "byte " << i
+                                   << " mismatch -- rx_buf still holds the "
+                                      "SENTINEL fill (0x"
+                                   << std::hex << (unsigned)SENTINEL << std::dec
+                                   << ") if the delayed-match completion never "
+                                      "actually copied the data in";
     }
 
     dereg(receiver(), rx_memh);
@@ -482,17 +480,16 @@ UCS_TEST_P(test_cxi_tag, delayed_match_data_copy)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag, truncation)
-{
-    static const uct_tag_t TAG     = 0x66778899AABBCCDDULL;
-    static const size_t    RX_LEN  = 32;
-    static const size_t    TX_LEN  = 256;
+UCS_TEST_P(test_cxi_tag, truncation) {
+    static const uct_tag_t TAG = 0x66778899AABBCCDDULL;
+    static const size_t RX_LEN = 32;
+    static const size_t TX_LEN = 256;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> rx_buf(RX_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), RX_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), RX_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -505,12 +502,14 @@ UCS_TEST_P(test_cxi_tag, truncation)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
-    struct { uint8_t fill; size_t len; } arg = {0xEE, TX_LEN};
+    struct {
+        uint8_t fill;
+        size_t  len;
+    } arg     = {0xEE, TX_LEN};
     auto pack = [](void *dst, void *a) -> size_t {
-        auto *p = static_cast<decltype(arg) *>(a);
+        auto *p = static_cast<decltype(arg)*>(a);
         memset(dst, p->fill, p->len);
         return p->len;
     };
@@ -534,13 +533,12 @@ UCS_TEST_P(test_cxi_tag, truncation)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_tag, cancel_not_force)
-{
-    static const uct_tag_t TAG     = 0x778899AABBCCDDEEULL;
-    static const size_t    PAY_LEN = 16;
+UCS_TEST_P(test_cxi_tag, cancel_not_force) {
+    static const uct_tag_t TAG  = 0x778899AABBCCDDEEULL;
+    static const size_t PAY_LEN = 16;
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -553,11 +551,10 @@ UCS_TEST_P(test_cxi_tag, cancel_not_force)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
-    ASSERT_UCS_OK(uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super,
-                                            0));
+    ASSERT_UCS_OK(
+            uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 0));
 
     poll_until(rctx.completed);
     EXPECT_EQ(UCS_ERR_CANCELED, rctx.status);
@@ -565,13 +562,12 @@ UCS_TEST_P(test_cxi_tag, cancel_not_force)
     dereg(receiver(), rx_memh);
 }
 
-UCS_TEST_P(test_cxi_tag, cancel_force)
-{
-    static const uct_tag_t TAG     = 0x8899AABBCCDDEEFFULL;
-    static const size_t    PAY_LEN = 16;
+UCS_TEST_P(test_cxi_tag, cancel_force) {
+    static const uct_tag_t TAG  = 0x8899AABBCCDDEEFFULL;
+    static const size_t PAY_LEN = 16;
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
@@ -584,11 +580,10 @@ UCS_TEST_P(test_cxi_tag, cancel_force)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
-    ASSERT_UCS_OK(uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super,
-                                            1));
+    ASSERT_UCS_OK(
+            uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 1));
 
     /* force=1: completed_cb must NOT be invoked. Drain progress for a
      * short, bounded window and confirm it stays false. */
@@ -600,7 +595,8 @@ UCS_TEST_P(test_cxi_tag, cancel_force)
 
     /* Confirm the slot was actually reclaimed -- post and satisfy a fresh
      * recv on the same tag; if the earlier slot leaked, this would either
-     * fail outright or (with enough repetitions) exhaust TAG_MAX_OUTSTANDING. */
+     * fail outright or (with enough repetitions) exhaust
+     * TAG_MAX_OUTSTANDING. */
     uct_cxi_tag_recv_ctx rctx2;
     init_recv_ctx(rctx2);
     uct_iov_t iov2;
@@ -612,8 +608,8 @@ UCS_TEST_P(test_cxi_tag, cancel_force)
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
                                            UCS_MASK(64), &iov2, 1,
                                            &rctx2.super));
-    ASSERT_UCS_OK(uct_iface_tag_recv_cancel(receiver().iface(), &rctx2.super,
-                                            1));
+    ASSERT_UCS_OK(
+            uct_iface_tag_recv_cancel(receiver().iface(), &rctx2.super, 1));
 
     dereg(receiver(), rx_memh);
 }
@@ -639,8 +635,7 @@ UCS_TEST_P(test_cxi_tag, cancel_force)
  * relative timing regardless of program order -- this only controls which
  * program-level interleaving is attempted, not the actual hardware race.
  */
-UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
-{
+UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append) {
     static const size_t ITERS   = 100;
     static const size_t PAY_LEN = 32;
 
@@ -651,11 +646,11 @@ UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
     size_t search_delete_wins = 0;
 
     for (size_t i = 0; i < ITERS; i++) {
-        uct_tag_t tag  = 0xF00D000000000000ULL | i;
-        uint8_t   fill = static_cast<uint8_t>(i);
+        uct_tag_t tag = 0xF00D000000000000ULL | i;
+        uint8_t fill  = static_cast<uint8_t>(i);
 
         std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-        uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+        uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
         uct_cxi_tag_recv_ctx rctx;
         init_recv_ctx(rctx);
@@ -674,8 +669,8 @@ UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
         if (i & 1) {
             /* Send first, post the receive immediately after -- races the
              * message's physical arrival against the APPEND. */
-            ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, tag, tx_buf.data(),
-                                                 PAY_LEN));
+            ASSERT_UCS_OK(
+                    uct_ep_tag_eager_short(ep, tag, tx_buf.data(), PAY_LEN));
             ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), tag,
                                                    UCS_MASK(64), &iov, 1,
                                                    &rctx.super));
@@ -685,19 +680,20 @@ UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
             ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), tag,
                                                    UCS_MASK(64), &iov, 1,
                                                    &rctx.super));
-            ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, tag, tx_buf.data(),
-                                                 PAY_LEN));
+            ASSERT_UCS_OK(
+                    uct_ep_tag_eager_short(ep, tag, tx_buf.data(), PAY_LEN));
         }
 
         /* Exactly one of these two must eventually become true. */
         ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
         while (!rctx.completed && !m_unexp.fired &&
-              (ucs_get_time() < deadline)) {
+               (ucs_get_time() < deadline)) {
             uct_iface_progress(sender().iface());
             uct_iface_progress(receiver().iface());
         }
         ASSERT_TRUE(rctx.completed || m_unexp.fired)
-                << "iteration " << i << ": message vanished -- neither the "
+                << "iteration " << i
+                << ": message vanished -- neither the "
                    "priority-LE match nor the unexpected path ever fired";
 
         if (rctx.completed) {
@@ -722,7 +718,8 @@ UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
                 uct_iface_progress(receiver().iface());
             }
             EXPECT_FALSE(m_unexp.fired)
-                    << "iteration " << i << ": message delivered TWICE -- "
+                    << "iteration " << i
+                    << ": message delivered TWICE -- "
                        "both the priority-LE match and SEARCH_AND_DELETE "
                        "independently succeeded";
         } else {
@@ -746,17 +743,17 @@ UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
                 uct_iface_progress(sender().iface());
                 uct_iface_progress(receiver().iface());
             }
-            EXPECT_FALSE(rctx.completed)
-                    << "iteration " << i << ": force-cancelled receive's "
-                       "completed_cb fired anyway";
+            EXPECT_FALSE(rctx.completed) << "iteration " << i
+                                         << ": force-cancelled receive's "
+                                            "completed_cb fired anyway";
         }
 
         dereg(receiver(), rx_memh);
     }
 
     UCS_TEST_MESSAGE << "priority_wins=" << priority_wins
-                     << " search_delete_wins=" << search_delete_wins
-                     << " / " << ITERS << " iterations";
+                     << " search_delete_wins=" << search_delete_wins << " / "
+                     << ITERS << " iterations";
 
     flush_ep(sender(), ep);
 }
@@ -774,17 +771,16 @@ UCS_TEST_P(test_cxi_tag, forced_race_search_delete_vs_priority_append)
  * message, or it can match the second to the receive (and cancel it, losing
  * the first), and told once.
  */
-UCS_TEST_P(test_cxi_tag, claimed_receive_is_consumed_before_the_next_report)
-{
-    static const size_t    PAY_LEN = 32;
-    static const uct_tag_t TAG     = 0xC1A1000000000001ULL;
+UCS_TEST_P(test_cxi_tag, claimed_receive_is_consumed_before_the_next_report) {
+    static const size_t PAY_LEN = 32;
+    static const uct_tag_t TAG  = 0xC1A1000000000001ULL;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> tx1(PAY_LEN, 0x11), tx2(PAY_LEN, 0x22);
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, TAG, tx1.data(), PAY_LEN));
     ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, TAG, tx2.data(), PAY_LEN));
@@ -841,12 +837,11 @@ UCS_TEST_P(test_cxi_tag, claimed_receive_is_consumed_before_the_next_report)
  * but its message is the receive's). Every message must get to one place only:
  * a receive that hardware completed, or UCP.
  */
-UCS_TEST_P(test_cxi_tag, more_messages_than_receives)
-{
-    static const unsigned  NUM_MSGS = 40;
-    static const unsigned  NUM_RECV = 16;
-    static const size_t    PAY_LEN  = 8;
-    static const uct_tag_t TAG      = 0xC1A2000000000001ULL;
+UCS_TEST_P(test_cxi_tag, more_messages_than_receives) {
+    static const unsigned NUM_MSGS = 40;
+    static const unsigned NUM_RECV = 16;
+    static const size_t PAY_LEN    = 8;
+    static const uct_tag_t TAG     = 0xC1A2000000000001ULL;
 
     struct model_recv {
         uct_cxi_tag_recv_ctx rctx;
@@ -859,8 +854,8 @@ UCS_TEST_P(test_cxi_tag, more_messages_than_receives)
     uct_ep_h ep = sender().ep(0);
 
     std::vector<model_recv> recvs(NUM_RECV);
-    std::vector<unsigned>   seen(NUM_MSGS, 0);
-    unsigned                to_ucp = 0;
+    std::vector<unsigned> seen(NUM_MSGS, 0);
+    unsigned to_ucp = 0;
 
     m_unexp.on_msg = [&](const uct_cxi_tag_unexp_msg &msg) {
         ASSERT_EQ(PAY_LEN, msg.data.size());
@@ -916,8 +911,7 @@ UCS_TEST_P(test_cxi_tag, more_messages_than_receives)
     };
 
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(10.0);
-    while (((hw_done() + to_ucp) < NUM_MSGS) &&
-           (ucs_get_time() < deadline)) {
+    while (((hw_done() + to_ucp) < NUM_MSGS) && (ucs_get_time() < deadline)) {
         uct_iface_progress(sender().iface());
         uct_iface_progress(receiver().iface());
     }
@@ -940,8 +934,8 @@ UCS_TEST_P(test_cxi_tag, more_messages_than_receives)
     EXPECT_EQ(NUM_RECV, hw_done());
     EXPECT_EQ(NUM_MSGS - NUM_RECV, to_ucp);
     for (unsigned i = 0; i < NUM_MSGS; i++) {
-        EXPECT_EQ(1u, seen[i]) << "message " << i
-                               << " was delivered " << seen[i] << " times";
+        EXPECT_EQ(1u, seen[i])
+                << "message " << i << " was delivered " << seen[i] << " times";
     }
 
     m_unexp.on_msg = nullptr;
@@ -953,21 +947,20 @@ UCS_TEST_P(test_cxi_tag, more_messages_than_receives)
 
 
 /*
- * A receive whose outcome is known (it matched directly, or was cancelled) stays
- * in the ring until a fence covers it, but is not for a later unexpected
+ * A receive whose outcome is known (it matched directly, or was cancelled)
+ * stays in the ring until a fence covers it, but is not for a later unexpected
  * message to take: the message goes to UCP.
  */
-UCS_TEST_P(test_cxi_tag, spent_receive_does_not_claim)
-{
-    static const size_t    PAY_LEN = 16;
-    static const uct_tag_t TAG     = 0xC1A4000000000001ULL;
+UCS_TEST_P(test_cxi_tag, spent_receive_does_not_claim) {
+    static const size_t PAY_LEN = 16;
+    static const uct_tag_t TAG  = 0xC1A4000000000001ULL;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> tx1(PAY_LEN, 0x31), tx2(PAY_LEN, 0x32);
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     uct_iov_t iov;
     iov.buffer = rx_buf.data();
@@ -1032,8 +1025,7 @@ static std::vector<uint8_t> sw_rts(size_t len, uint8_t seed)
 /** With no receive posted, the request reaches rndv_cb as the unexpected
  * rendezvous it is: no remote address, no key, the RTS as the header, and not
  * as an eager message. */
-UCS_TEST_P(test_cxi_tag, sw_rndv_request_unexpected)
-{
+UCS_TEST_P(test_cxi_tag, sw_rndv_request_unexpected) {
     static const uct_tag_t TAG = 0xC1A5000000000001ULL;
 
     cxi_connect(sender(), 0, receiver());
@@ -1065,16 +1057,15 @@ UCS_TEST_P(test_cxi_tag, sw_rndv_request_unexpected)
 
 /** Matched by a receive posted before it arrives: the RTS lands in the
  * receive's buffer and reaches the receive's rndv_cb, not completed_cb. */
-UCS_TEST_P(test_cxi_tag, sw_rndv_request_direct_match)
-{
+UCS_TEST_P(test_cxi_tag, sw_rndv_request_direct_match) {
     static const uct_tag_t TAG = 0xC1A5000000000002ULL;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    std::vector<uint8_t> rts     = sw_rts(60, 0x22);
+    std::vector<uint8_t> rts = sw_rts(60, 0x22);
     std::vector<uint8_t> rx_buf(256, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), rx_buf.size());
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), rx_buf.size());
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
     uct_iov_t iov;
@@ -1107,16 +1098,15 @@ UCS_TEST_P(test_cxi_tag, sw_rndv_request_direct_match)
 
 /** As above, matched by a receive posted after it arrived (a delayed match,
  * copied from the overflow buffer). */
-UCS_TEST_P(test_cxi_tag, sw_rndv_request_delayed_match)
-{
+UCS_TEST_P(test_cxi_tag, sw_rndv_request_delayed_match) {
     static const uct_tag_t TAG = 0xC1A5000000000003ULL;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    std::vector<uint8_t> rts     = sw_rts(60, 0x23);
+    std::vector<uint8_t> rts = sw_rts(60, 0x23);
     std::vector<uint8_t> rx_buf(256, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), rx_buf.size());
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), rx_buf.size());
 
     ASSERT_UCS_OK(uct_ep_tag_rndv_request(ep, TAG, rts.data(), rts.size(), 0));
     usleep(200000); /* it is in the overflow list before the receive */
@@ -1148,16 +1138,15 @@ UCS_TEST_P(test_cxi_tag, sw_rndv_request_delayed_match)
 
 /** A receive too small for the request is told so, rather than given a cut
  * request as a good one. */
-UCS_TEST_P(test_cxi_tag, sw_rndv_request_into_a_small_receive)
-{
+UCS_TEST_P(test_cxi_tag, sw_rndv_request_into_a_small_receive) {
     static const uct_tag_t TAG = 0xC1A5000000000004ULL;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    std::vector<uint8_t> rts     = sw_rts(60, 0x24);
+    std::vector<uint8_t> rts = sw_rts(60, 0x24);
     std::vector<uint8_t> rx_buf(32, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), rx_buf.size());
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), rx_buf.size());
     uct_cxi_tag_recv_ctx rctx;
     init_recv_ctx(rctx);
     uct_iov_t iov;
@@ -1180,14 +1169,13 @@ UCS_TEST_P(test_cxi_tag, sw_rndv_request_into_a_small_receive)
 }
 
 /** The mark of a request is not available to eager messages. */
-UCS_TEST_P(test_cxi_tag, sw_rndv_mark_is_refused_for_eager)
-{
+UCS_TEST_P(test_cxi_tag, sw_rndv_mark_is_refused_for_eager) {
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     std::vector<uint8_t> buf(64, 0x5A);
-    uct_mem_h            memh = reg(sender(), buf.data(), buf.size());
-    uct_iov_t            iov;
+    uct_mem_h memh = reg(sender(), buf.data(), buf.size());
+    uct_iov_t iov;
     iov.buffer = buf.data();
     iov.length = buf.size();
     iov.memh   = memh;
@@ -1215,15 +1203,14 @@ UCS_TEST_P(test_cxi_tag, sw_rndv_mark_is_refused_for_eager)
  * TAG_FENCE_INTERVAL posts and moves the ring's tail when it returns; slots and
  * ring positions are recycled over many times the ring's size.
  */
-UCS_TEST_P(test_cxi_tag, fences_advance_the_ring)
-{
-    static const size_t    PAY_LEN = 8;
-    static const unsigned  ROUNDS  = 4 * UCT_CXI_TAG_PEND_SIZE;
+UCS_TEST_P(test_cxi_tag, fences_advance_the_ring) {
+    static const size_t PAY_LEN  = 8;
+    static const unsigned ROUNDS = 4 * UCT_CXI_TAG_PEND_SIZE;
 
-    uct_cxi_iface_t     *riface = cxi_iface(receiver());
+    uct_cxi_iface_t *riface = cxi_iface(receiver());
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
-    unsigned             interval = riface->tag.fence_interval;
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    unsigned interval = riface->tag.fence_interval;
 
     ASSERT_GE(interval, 1u);
     ASSERT_LT(interval, UCT_CXI_TAG_PEND_SIZE / 2);
@@ -1239,17 +1226,18 @@ UCS_TEST_P(test_cxi_tag, fences_advance_the_ring)
     for (unsigned i = 0; i < ROUNDS; i++) {
         uct_cxi_tag_recv_ctx rctx;
         init_recv_ctx(rctx);
-        ASSERT_EQ(UCS_OK, uct_iface_tag_recv_zcopy(receiver().iface(),
-                                                   0xFE0000 + i, UCS_MASK(64),
-                                                   &iov, 1, &rctx.super))
+        ASSERT_EQ(UCS_OK,
+                  uct_iface_tag_recv_zcopy(receiver().iface(), 0xFE0000 + i,
+                                           UCS_MASK(64), &iov, 1, &rctx.super))
                 << "round " << i;
-        ASSERT_UCS_OK(uct_iface_tag_recv_cancel(receiver().iface(),
-                                                &rctx.super, 1));
+        ASSERT_UCS_OK(
+                uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 1));
         if ((i % interval) == (interval - 1)) {
             /* The fence of these returns once the receiver is looked at. */
             ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
             while (((riface->tag.pend_head - riface->tag.pend_tail) >=
-                    interval) && (ucs_get_time() < deadline)) {
+                    interval) &&
+                   (ucs_get_time() < deadline)) {
                 uct_iface_progress(receiver().iface());
             }
             EXPECT_LT(riface->tag.pend_head - riface->tag.pend_tail, interval)
@@ -1273,18 +1261,17 @@ UCS_TEST_P(test_cxi_tag, fences_advance_the_ring)
  * handed to the handlers in that order, since which one the NIC writes first
  * is not for a test to decide.
  */
-UCS_TEST_P(test_cxi_tag, match_of_a_cancelled_receive_is_reported)
-{
-    static const size_t    PAY_LEN = 32;
-    static const uct_tag_t TAG     = 0xC1A3000000000001ULL;
+UCS_TEST_P(test_cxi_tag, match_of_a_cancelled_receive_is_reported) {
+    static const size_t PAY_LEN = 32;
+    static const uct_tag_t TAG  = 0xC1A3000000000001ULL;
 
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h         ep     = sender().ep(0);
+    uct_ep_h ep             = sender().ep(0);
     uct_cxi_iface_t *riface = cxi_iface(receiver());
 
     std::vector<uint8_t> tx(PAY_LEN, 0x5A);
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
 
     ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, TAG, tx.data(), PAY_LEN));
     usleep(200000);
@@ -1300,11 +1287,11 @@ UCS_TEST_P(test_cxi_tag, match_of_a_cancelled_receive_is_reported)
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
                                            UCS_MASK(64), &iov, 1, &rctx.super));
     usleep(200000); /* the receive has taken the message in hardware */
-    ASSERT_UCS_OK(uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super,
-                                            1));
+    ASSERT_UCS_OK(
+            uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 1));
 
     std::vector<union c_event> events;
-    const union c_event       *arrival = NULL, *match = NULL;
+    const union c_event *arrival = NULL, *match = NULL;
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(2.0);
     while (((arrival == NULL) || (match == NULL)) &&
            (ucs_get_time() < deadline)) {
@@ -1326,8 +1313,8 @@ UCS_TEST_P(test_cxi_tag, match_of_a_cancelled_receive_is_reported)
             }
         }
     }
-    ASSERT_NE(static_cast<const union c_event *>(NULL), arrival);
-    ASSERT_NE(static_cast<const union c_event *>(NULL), match);
+    ASSERT_NE(static_cast<const union c_event*>(NULL), arrival);
+    ASSERT_NE(static_cast<const union c_event*>(NULL), match);
 
     /* The match first, then the arrival. */
     uct_cxi_iface_tag_handle_eager_match(riface, match);
@@ -1342,7 +1329,6 @@ UCS_TEST_P(test_cxi_tag, match_of_a_cancelled_receive_is_reported)
 
     dereg(receiver(), rx_memh);
 }
-
 
 
 #ifndef UCT_CXI_DISABLE_FC
@@ -1369,14 +1355,14 @@ protected:
         SEND_RNDV
     };
 
-    static const size_t   PAY_LEN  = 100;  /* two units */
-    static const size_t   RNDV_LEN = 4096;
-    static const uint64_t TAG      = 0x5AC0000000000001ULL;
+    static const size_t PAY_LEN  = 100; /* two units */
+    static const size_t RNDV_LEN = 4096;
+    static const uint64_t TAG    = 0x5AC0000000000001ULL;
 
     struct sent_t {
-        std::vector<uint8_t>   buf;
-        uct_mem_h              memh;
-        uct_cxi_rndv_send_ctx  sctx;
+        std::vector<uint8_t>  buf;
+        uct_mem_h             memh;
+        uct_cxi_rndv_send_ctx sctx;
         void                  *rop;
     };
 
@@ -1418,10 +1404,10 @@ protected:
     void send_one(send_kind kind, uct_tag_t tag, sent_t &sent,
                   ucs_status_t *status_p = NULL)
     {
-        uct_ep_h     ep     = sender().ep(0);
-        size_t       len    = kind_len(kind);
+        uct_ep_h ep         = sender().ep(0);
+        size_t len          = kind_len(kind);
         ucs_status_t status = UCS_OK;
-        uct_iov_t    iov;
+        uct_iov_t iov;
 
         sent.buf.assign(len, 0x5A);
         sent.memh = UCT_MEM_HANDLE_NULL;
@@ -1442,13 +1428,13 @@ protected:
             status = uct_ep_tag_eager_short(ep, tag, sent.buf.data(), len);
             break;
         case SEND_BCOPY: {
-            auto pack = [](void *dst, void *arg) -> size_t {
-                size_t n = *static_cast<size_t *>(arg);
+            auto pack   = [](void *dst, void *arg) -> size_t {
+                size_t n = *static_cast<size_t*>(arg);
                 memset(dst, 0x5A, n);
                 return n;
             };
             ssize_t ret = uct_ep_tag_eager_bcopy(ep, tag, 0, +pack, &len, 0);
-            status = (ret < 0) ? static_cast<ucs_status_t>(ret) : UCS_OK;
+            status      = (ret < 0) ? static_cast<ucs_status_t>(ret) : UCS_OK;
             break;
         }
         case SEND_ZCOPY:
@@ -1460,12 +1446,12 @@ protected:
             break;
         case SEND_RNDV: {
             uct_cxi_rndv_hdr_wire_t hdr;
-            hdr.ep_id    = 0x1111111111111111ULL;
-            hdr.req_id   = tag;
-            hdr.md_index = 1;
+            hdr.ep_id           = 0x1111111111111111ULL;
+            hdr.req_id          = tag;
+            hdr.md_index        = 1;
             ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, tag, &hdr,
-                                                        sizeof(hdr), &iov, 1,
-                                                        0, &sent.sctx.super);
+                                                        sizeof(hdr), &iov, 1, 0,
+                                                        &sent.sctx.super);
             if (UCS_PTR_IS_ERR(sp)) {
                 status = UCS_PTR_STATUS(sp);
             } else {
@@ -1494,7 +1480,7 @@ protected:
     {
         uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(),
                                                  uct_cxi_iface_t);
-        ucs_time_t       until  = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_time_t until        = ucs_get_time() + ucs_time_from_sec(5.0);
 
         while ((siface->tx.outstanding != 0) && (ucs_get_time() < until)) {
             uct_iface_progress(sender().iface());
@@ -1505,16 +1491,16 @@ protected:
     void check_matched_is_given_back(send_kind kind)
     {
         cxi_connect(sender(), 0, receiver());
-        uct_cxi_peer_t *tx    = tx_peer();
-        const int32_t   slots = tx->tx.avail_slots;
-        const int32_t   tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
-        size_t          len   = kind_len(kind);
+        uct_cxi_peer_t *tx  = tx_peer();
+        const int32_t slots = tx->tx.avail_slots;
+        const int32_t tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
+        size_t len          = kind_len(kind);
 
         std::vector<uint8_t> rx_buf(len, 0);
-        uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), len);
+        uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), len);
         uct_cxi_tag_recv_ctx rctx;
-        uct_iov_t            riov;
-        sent_t               sent;
+        uct_iov_t riov;
+        sent_t sent;
 
         init_recv_ctx(rctx);
         riov.buffer = rx_buf.data();
@@ -1553,10 +1539,10 @@ protected:
     void check_unmatched_stays_charged(send_kind kind)
     {
         cxi_connect(sender(), 0, receiver());
-        uct_cxi_peer_t *tx    = tx_peer();
-        const int32_t   slots = tx->tx.avail_slots;
-        const int32_t   tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
-        sent_t          sent;
+        uct_cxi_peer_t *tx  = tx_peer();
+        const int32_t slots = tx->tx.avail_slots;
+        const int32_t tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
+        sent_t sent;
 
         /* Only the sender makes progress: the target does not get to give
          * anything back, whatever it would do. */
@@ -1585,8 +1571,8 @@ protected:
     }
 
     /** Progress both until \a done, or give up. */
-    bool progress_until(const std::function<bool()> &done,
-                        double timeout_sec = 5.0)
+    bool
+    progress_until(const std::function<bool()> &done, double timeout_sec = 5.0)
     {
         ucs_time_t until = ucs_get_time() + ucs_time_from_sec(timeout_sec);
 
@@ -1621,10 +1607,10 @@ protected:
     void check_unmatched_is_given_back(send_kind kind)
     {
         cxi_connect(sender(), 0, receiver());
-        uct_cxi_peer_t *tx    = tx_peer();
-        const int32_t   slots = tx->tx.avail_slots;
-        const int32_t   tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
-        sent_t          sent;
+        uct_cxi_peer_t *tx  = tx_peer();
+        const int32_t slots = tx->tx.avail_slots;
+        const int32_t tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
+        sent_t sent;
 
         send_one(kind, TAG, sent);
         check_given_back(kind, slots, tag);
@@ -1640,19 +1626,20 @@ protected:
     void check_claimed_later_is_given_back(send_kind kind)
     {
         cxi_connect(sender(), 0, receiver());
-        uct_cxi_peer_t *tx    = tx_peer();
-        const int32_t   slots = tx->tx.avail_slots;
-        const int32_t   tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
-        size_t          len   = kind_len(kind);
-        sent_t          sent;
+        uct_cxi_peer_t *tx  = tx_peer();
+        const int32_t slots = tx->tx.avail_slots;
+        const int32_t tag   = tx->tx.avail_units[UCT_CXI_FC_TAG];
+        size_t len          = kind_len(kind);
+        sent_t sent;
 
         send_one(kind, TAG, sent);
-        sender_acked(); /* it is in the target's hands, unseen by its software */
+        /* It is in the target's hands, unseen by its software */
+        sender_acked();
 
         std::vector<uint8_t> rx_buf(len, 0);
-        uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), len);
+        uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), len);
         uct_cxi_tag_recv_ctx rctx;
-        uct_iov_t            riov;
+        uct_iov_t riov;
 
         init_recv_ctx(rctx);
         riov.buffer = rx_buf.data();
@@ -1678,7 +1665,7 @@ protected:
     {
         uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(),
                                                  uct_cxi_iface_t);
-        ucs_time_t       until  = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_time_t until        = ucs_get_time() + ucs_time_from_sec(5.0);
 
         while ((siface->tx.outstanding != 0) && (ucs_get_time() < until)) {
             uct_iface_progress(sender().iface());
@@ -1688,83 +1675,67 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_tag_credits, matched_short_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, matched_short_is_given_back) {
     check_matched_is_given_back(SEND_SHORT);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, matched_bcopy_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, matched_bcopy_is_given_back) {
     check_matched_is_given_back(SEND_BCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, matched_zcopy_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, matched_zcopy_is_given_back) {
     check_matched_is_given_back(SEND_ZCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, matched_rndv_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, matched_rndv_is_given_back) {
     check_matched_is_given_back(SEND_RNDV);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_short_stays_charged)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_short_stays_charged) {
     check_unmatched_stays_charged(SEND_SHORT);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_bcopy_stays_charged)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_bcopy_stays_charged) {
     check_unmatched_stays_charged(SEND_BCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_zcopy_stays_charged)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_zcopy_stays_charged) {
     check_unmatched_stays_charged(SEND_ZCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_rndv_stays_charged)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_rndv_stays_charged) {
     check_unmatched_stays_charged(SEND_RNDV);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_short_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_short_is_given_back) {
     check_unmatched_is_given_back(SEND_SHORT);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_bcopy_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_bcopy_is_given_back) {
     check_unmatched_is_given_back(SEND_BCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_zcopy_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_zcopy_is_given_back) {
     check_unmatched_is_given_back(SEND_ZCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, unmatched_rndv_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, unmatched_rndv_is_given_back) {
     check_unmatched_is_given_back(SEND_RNDV);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, claimed_later_short_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, claimed_later_short_is_given_back) {
     check_claimed_later_is_given_back(SEND_SHORT);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, claimed_later_bcopy_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, claimed_later_bcopy_is_given_back) {
     check_claimed_later_is_given_back(SEND_BCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, claimed_later_zcopy_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, claimed_later_zcopy_is_given_back) {
     check_claimed_later_is_given_back(SEND_ZCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_credits, claimed_later_rndv_is_given_back)
-{
+UCS_TEST_P(test_cxi_tag_credits, claimed_later_rndv_is_given_back) {
     check_claimed_later_is_given_back(SEND_RNDV);
 }
 
@@ -1773,12 +1744,11 @@ UCS_TEST_P(test_cxi_tag_credits, claimed_later_rndv_is_given_back)
  * message goes and a rendezvous one waits; the Active Message pool and the
  * tag pool are separate.
  */
-UCS_TEST_P(test_cxi_tag_credits, cost_decides_what_can_go)
-{
+UCS_TEST_P(test_cxi_tag_credits, cost_decides_what_can_go) {
     cxi_connect(sender(), 0, receiver());
     uct_cxi_peer_t *tx = tx_peer();
-    sent_t          sent;
-    ucs_status_t    status;
+    sent_t sent;
+    ucs_status_t status;
 
     /* Two slots: the first rendezvous send takes one for its announce, and
      * has too few left for itself, which needs two. */
@@ -1797,14 +1767,14 @@ UCS_TEST_P(test_cxi_tag_credits, cost_decides_what_can_go)
 
     /* Out of tag space but not of slots: an eager waits, an Active Message
      * does not. */
-    tx->tx.avail_slots = 10;
-    const int32_t tag = tx->tx.avail_units[UCT_CXI_FC_TAG];
+    tx->tx.avail_slots                 = 10;
+    const int32_t tag                  = tx->tx.avail_units[UCT_CXI_FC_TAG];
     tx->tx.avail_units[UCT_CXI_FC_TAG] = 1;
     send_one(SEND_SHORT, TAG, sent, &status);
     EXPECT_EQ(UCS_ERR_NO_RESOURCE, status) << "100 bytes need 2 units";
     uint64_t payload = 0;
-    EXPECT_EQ(UCS_OK, uct_ep_am_short(sender().ep(0), 1, 0, &payload,
-                                      sizeof(payload)));
+    EXPECT_EQ(UCS_OK,
+              uct_ep_am_short(sender().ep(0), 1, 0, &payload, sizeof(payload)));
     tx->tx.avail_units[UCT_CXI_FC_TAG] = tag;
     sender_acked();
 }
@@ -1828,33 +1798,33 @@ struct tag_pending_t {
     uct_pending_req_t super;
     uct_ep_h          ep;
     uct_tag_t         tag;
-    const void       *data;
+    const void        *data;
     size_t            len;
     volatile bool     sent;
 };
 
 static ucs_status_t tag_pending_cb(uct_pending_req_t *self)
 {
-    tag_pending_t *req = reinterpret_cast<tag_pending_t *>(self);
-    ucs_status_t   status = uct_ep_tag_eager_short(req->ep, req->tag,
-                                                   req->data, req->len);
+    tag_pending_t *req  = reinterpret_cast<tag_pending_t*>(self);
+    ucs_status_t status = uct_ep_tag_eager_short(req->ep, req->tag, req->data,
+                                                 req->len);
 
     req->sent = (status == UCS_OK);
     return status;
 }
 
-UCS_TEST_P(test_cxi_tag_small_window, matched_sends_flow_through_a_small_window)
-{
+UCS_TEST_P(test_cxi_tag_small_window,
+           matched_sends_flow_through_a_small_window) {
     static const unsigned N = 4;
 
     cxi_connect(sender(), 0, receiver());
     uct_cxi_peer_t *tx = tx_peer();
     ASSERT_EQ(3, tx->tx.avail_slots);
 
-    std::vector<uint8_t>  rx_buf[N];
-    uct_mem_h             rx_memh[N];
-    uct_cxi_tag_recv_ctx  rctx[N];
-    std::vector<uint8_t>  data(PAY_LEN, 0x5A);
+    std::vector<uint8_t> rx_buf[N];
+    uct_mem_h rx_memh[N];
+    uct_cxi_tag_recv_ctx rctx[N];
+    std::vector<uint8_t> data(PAY_LEN, 0x5A);
 
     for (unsigned i = 0; i < N; i++) {
         rx_buf[i].assign(PAY_LEN, 0);
@@ -1883,11 +1853,11 @@ UCS_TEST_P(test_cxi_tag_small_window, matched_sends_flow_through_a_small_window)
                                      PAY_LEN));
 
     tag_pending_t req = {};
-    req.super.func = tag_pending_cb;
-    req.ep         = sender().ep(0);
-    req.tag        = TAG;
-    req.data       = data.data();
-    req.len        = PAY_LEN;
+    req.super.func    = tag_pending_cb;
+    req.ep            = sender().ep(0);
+    req.tag           = TAG;
+    req.data          = data.data();
+    req.len           = PAY_LEN;
     ASSERT_UCS_OK(uct_ep_pending_add(sender().ep(0), &req.super, 0));
 
     poll_until(req.sent);
@@ -1907,15 +1877,15 @@ UCS_TEST_P(test_cxi_tag_small_window, matched_sends_flow_through_a_small_window)
  * wait for the target to give credits back, as GRANTs, for the ones it has
  * reported.
  */
-UCS_TEST_P(test_cxi_tag_small_window, unmatched_sends_flow_through_a_small_window)
-{
+UCS_TEST_P(test_cxi_tag_small_window,
+           unmatched_sends_flow_through_a_small_window) {
     static const unsigned N = 12;
 
     cxi_connect(sender(), 0, receiver());
     std::vector<uint8_t> data(PAY_LEN, 0x5A);
 
     for (unsigned i = 0; i < N; i++) {
-        ucs_time_t   until = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_time_t until = ucs_get_time() + ucs_time_from_sec(5.0);
         ucs_status_t status;
 
         /* One send per round: a send is not something to repeat to test it. */
@@ -1927,8 +1897,8 @@ UCS_TEST_P(test_cxi_tag_small_window, unmatched_sends_flow_through_a_small_windo
                 uct_iface_progress(receiver().iface());
             }
         } while ((status == UCS_ERR_NO_RESOURCE) && (ucs_get_time() < until));
-        ASSERT_EQ(UCS_OK, status) << "message " << i
-                                  << ": credits never came back";
+        ASSERT_EQ(UCS_OK, status)
+                << "message " << i << ": credits never came back";
     }
 
     ASSERT_TRUE(progress_until([&]() { return m_unexp.all.size() == N; }))
@@ -1940,20 +1910,19 @@ UCS_TEST_P(test_cxi_tag_small_window, unmatched_sends_flow_through_a_small_windo
  * A tag send that fails is not the target's to give back: it is refunded to
  * the tag pool by its sender.
  */
-UCS_TEST_P(test_cxi_tag_credits, failed_send_is_refunded)
-{
+UCS_TEST_P(test_cxi_tag_credits, failed_send_is_refunded) {
     cxi_connect(sender(), 0, receiver());
-    uct_cxi_peer_t  *tx     = tx_peer();
+    uct_cxi_peer_t *tx      = tx_peer();
     uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
                                              uct_cxi_iface_t);
-    const int32_t    slots  = tx->tx.avail_slots;
-    const int32_t    tag    = tx->tx.avail_units[UCT_CXI_FC_TAG];
-    sent_t           sent;
+    const int32_t slots     = tx->tx.avail_slots;
+    const int32_t tag       = tx->tx.avail_units[UCT_CXI_FC_TAG];
+    sent_t sent;
 
     struct c_set_state_cmd ss = {};
-    ss.command.opcode = C_CMD_TGT_SETSTATE;
-    ss.ptlte_index    = riface->tag.ptn;
-    ss.ptlte_state    = C_PTLTE_DISABLED;
+    ss.command.opcode         = C_CMD_TGT_SETSTATE;
+    ss.ptlte_index            = riface->tag.ptn;
+    ss.ptlte_state            = C_PTLTE_DISABLED;
     ASSERT_EQ(UCS_OK, uct_cxi_iface_tgt_post(riface, &ss));
     usleep(100000); /* let the PTE reach the disabled state */
 
@@ -1963,7 +1932,8 @@ UCS_TEST_P(test_cxi_tag_credits, failed_send_is_refunded)
 
         send_one(SEND_SHORT, TAG, sent);
         EXPECT_EQ(slots - (int32_t)UCT_CXI_FC_SLOTS_TAG_EAGER,
-                  tx->tx.avail_slots) << "charged when sent";
+                  tx->tx.avail_slots)
+                << "charged when sent";
         ASSERT_TRUE(progress_until_acked());
 
         /* Let the receiver finish re-enabling its PTE while still wrapped. */

@@ -11,7 +11,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_rma.h"
@@ -31,17 +31,17 @@ protected:
     }
 
     struct rkey_ctx {
-        uct_mem_h          memh;
-        uct_rkey_bundle_t  bundle;
+        uct_mem_h         memh;
+        uct_rkey_bundle_t bundle;
     };
 
     rkey_ctx setup_target(void *buf, size_t len)
     {
         rkey_ctx ctx;
-        ctx.memh = reg(receiver(), buf, len);
+        ctx.memh           = reg(receiver(), buf, len);
         std::string packed = pack_rkey(receiver(), ctx.memh, buf, len);
-        EXPECT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                       packed.data(), &ctx.bundle));
+        EXPECT_UCS_OK(uct_rkey_unpack(GetParam()->component, packed.data(),
+                                      &ctx.bundle));
         return ctx;
     }
 
@@ -70,63 +70,60 @@ protected:
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_amo, atomic64_post_add)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_post_add) {
     uint64_t target = 100;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
     ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 42,
-                  (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
+                                       (uint64_t)(uintptr_t)&target,
+                                       rk.bundle.rkey));
     flush_ep(sender(), ep);
 
     EXPECT_EQ(142ULL, target);
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, atomic64_post_and)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_post_and) {
     uint64_t target = 0xFF00FF00FF00FF00ULL;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
-    ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_AND,
-                  0x0F0F0F0F0F0F0F0FULL,
-                  (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
+    ASSERT_UCS_OK(
+            uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_AND, 0x0F0F0F0F0F0F0F0FULL,
+                                 (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
     flush_ep(sender(), ep);
 
     EXPECT_EQ(0x0F000F000F000F00ULL, target);
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, atomic64_post_or)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_post_or) {
     uint64_t target = 0x00F000F000F000F0ULL;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
-    ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_OR,
-                  0x000F000F000F000FULL,
-                  (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
+    ASSERT_UCS_OK(
+            uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_OR, 0x000F000F000F000FULL,
+                                 (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
     flush_ep(sender(), ep);
 
     EXPECT_EQ(0x00FF00FF00FF00FFULL, target);
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, atomic64_post_xor)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_post_xor) {
     uint64_t target = 0xAAAAAAAAAAAAAAAAULL;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
-    ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_XOR,
-                  0xFFFFFFFFFFFFFFFFULL,
-                  (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
+    ASSERT_UCS_OK(
+            uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_XOR, 0xFFFFFFFFFFFFFFFFULL,
+                                 (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
     flush_ep(sender(), ep);
 
     EXPECT_EQ(0x5555555555555555ULL, target);
@@ -139,17 +136,16 @@ UCS_TEST_P(test_cxi_amo, atomic64_post_xor)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_amo, atomic64_fetch_add)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_fetch_add) {
     uint64_t target = 1000;
     uint64_t result = 0;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
-    ucs_status_t st = uct_ep_atomic64_fetch(ep, UCT_ATOMIC_OP_ADD, 234,
-                      &result, (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, NULL);
+    ucs_status_t st = uct_ep_atomic64_fetch(ep, UCT_ATOMIC_OP_ADD, 234, &result,
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -158,8 +154,7 @@ UCS_TEST_P(test_cxi_amo, atomic64_fetch_add)
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, atomic64_fetch_and)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_fetch_and) {
     uint64_t target = 0xFFFF0000FFFF0000ULL;
     uint64_t result = 0;
     cxi_connect(sender(), 0, receiver());
@@ -167,9 +162,9 @@ UCS_TEST_P(test_cxi_amo, atomic64_fetch_and)
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
     ucs_status_t st = uct_ep_atomic64_fetch(ep, UCT_ATOMIC_OP_AND,
-                      0xFF00FF00FF00FF00ULL, &result,
-                      (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, NULL);
+                                            0xFF00FF00FF00FF00ULL, &result,
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -178,8 +173,7 @@ UCS_TEST_P(test_cxi_amo, atomic64_fetch_and)
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, atomic64_fetch_swap)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_fetch_swap) {
     uint64_t target = 0xDEADBEEFCAFEBABEULL;
     uint64_t result = 0;
     cxi_connect(sender(), 0, receiver());
@@ -187,9 +181,9 @@ UCS_TEST_P(test_cxi_amo, atomic64_fetch_swap)
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
     ucs_status_t st = uct_ep_atomic64_fetch(ep, UCT_ATOMIC_OP_SWAP,
-                      0x1234567890ABCDEFULL, &result,
-                      (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, NULL);
+                                            0x1234567890ABCDEFULL, &result,
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -204,8 +198,7 @@ UCS_TEST_P(test_cxi_amo, atomic64_fetch_swap)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_amo, cswap64_match)
-{
+UCS_TEST_P(test_cxi_amo, cswap64_match) {
     uint64_t target = 42;
     uint64_t result = 0;
     cxi_connect(sender(), 0, receiver());
@@ -213,8 +206,8 @@ UCS_TEST_P(test_cxi_amo, cswap64_match)
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
     ucs_status_t st = uct_ep_atomic_cswap64(ep, 42, 99,
-                      (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, &result, NULL);
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, &result, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -223,8 +216,7 @@ UCS_TEST_P(test_cxi_amo, cswap64_match)
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, cswap64_no_match)
-{
+UCS_TEST_P(test_cxi_amo, cswap64_no_match) {
     uint64_t target = 42;
     uint64_t result = 0;
     cxi_connect(sender(), 0, receiver());
@@ -233,8 +225,8 @@ UCS_TEST_P(test_cxi_amo, cswap64_no_match)
 
     /* compare=99 != target=42, so no swap should happen */
     ucs_status_t st = uct_ep_atomic_cswap64(ep, 99, 77,
-                      (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, &result, NULL);
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, &result, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -249,32 +241,31 @@ UCS_TEST_P(test_cxi_amo, cswap64_no_match)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_amo, atomic32_post_add)
-{
+UCS_TEST_P(test_cxi_amo, atomic32_post_add) {
     uint32_t target = 100;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
     ASSERT_UCS_OK(uct_ep_atomic32_post(ep, UCT_ATOMIC_OP_ADD, 50,
-                  (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
+                                       (uint64_t)(uintptr_t)&target,
+                                       rk.bundle.rkey));
     flush_ep(sender(), ep);
 
     EXPECT_EQ(150U, target);
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, atomic32_fetch_add)
-{
+UCS_TEST_P(test_cxi_amo, atomic32_fetch_add) {
     uint32_t target = 500;
     uint32_t result = 0;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
-    ucs_status_t st = uct_ep_atomic32_fetch(ep, UCT_ATOMIC_OP_ADD, 123,
-                      &result, (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, NULL);
+    ucs_status_t st = uct_ep_atomic32_fetch(ep, UCT_ATOMIC_OP_ADD, 123, &result,
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -283,8 +274,7 @@ UCS_TEST_P(test_cxi_amo, atomic32_fetch_add)
     teardown_target(rk);
 }
 
-UCS_TEST_P(test_cxi_amo, cswap32_match)
-{
+UCS_TEST_P(test_cxi_amo, cswap32_match) {
     uint32_t target = 10;
     uint32_t result = 0;
     cxi_connect(sender(), 0, receiver());
@@ -292,8 +282,8 @@ UCS_TEST_P(test_cxi_amo, cswap32_match)
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
     ucs_status_t st = uct_ep_atomic_cswap32(ep, 10, 20,
-                      (uint64_t)(uintptr_t)&target,
-                      rk.bundle.rkey, &result, NULL);
+                                            (uint64_t)(uintptr_t)&target,
+                                            rk.bundle.rkey, &result, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
     poll_fetch(ep);
 
@@ -308,8 +298,7 @@ UCS_TEST_P(test_cxi_amo, cswap32_match)
  * -------------------------------------------------------------------------
  */
 
-UCS_TEST_P(test_cxi_amo, atomic64_sequential_adds)
-{
+UCS_TEST_P(test_cxi_amo, atomic64_sequential_adds) {
     uint64_t target = 0;
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -318,7 +307,8 @@ UCS_TEST_P(test_cxi_amo, atomic64_sequential_adds)
     static const int N = 100;
     for (int i = 0; i < N; i++) {
         ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1,
-                      (uint64_t)(uintptr_t)&target, rk.bundle.rkey));
+                                           (uint64_t)(uintptr_t)&target,
+                                           rk.bundle.rkey));
     }
     flush_ep(sender(), ep);
 

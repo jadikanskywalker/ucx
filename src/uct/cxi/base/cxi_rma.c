@@ -95,13 +95,19 @@ ucs_status_t uct_cxi_ep_get_short(uct_ep_h tl_ep, void *buffer, unsigned length,
 
     UCT_CHECK_LENGTH(length, 0, C_MAX_IDC_PAYLOAD_RES, "get_short");
 
+    /* Nothing to read; a zero-length buffer comes with no valid rkey. */
+    if (length == 0) {
+        ucs_trace_data("GET_SHORT [length 0]");
+        return UCS_OK;
+    }
+
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     op = ucs_mpool_get(&iface->tx.op_pool);
     if (ucs_unlikely(op == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_send_op_set(op, ep, NULL, NULL);
@@ -134,6 +140,8 @@ ucs_status_t uct_cxi_ep_get_short(uct_ep_h tl_ep, void *buffer, unsigned length,
     memcpy(buffer, iface->tx.get_short_buf, length);
 
     UCT_TL_EP_STAT_OP(&ep->super, GET, SHORT, length);
+    ucs_trace_data("GET_SHORT [length %zu remote_addr 0x%lx]", (size_t)(length),
+                   (unsigned long)remote_addr);
     return UCS_OK;
 }
 
@@ -155,6 +163,12 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
 
     UCT_CHECK_LENGTH(length, 0, C_MAX_IDC_PAYLOAD_RES, "put_short");
 
+    /* Nothing to write; a zero-length buffer comes with no valid rkey. */
+    if (length == 0) {
+        ucs_trace_data("PUT_SHORT [length 0]");
+        return UCS_OK;
+    }
+
     ucs_trace("cxi put_short ep %p len %u rkey %p iova 0x%lx "
               "remote_addr 0x%lx final_offset 0x%lx lac %u",
               ep, length, rkey_p, (unsigned long)rkey_p->iova,
@@ -163,7 +177,7 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
               (unsigned)rkey_p->lac);
 
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     cstate.event_send_disable = 1;
@@ -175,7 +189,7 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
     ret = uct_cxi_iface_tx_cstate(iface, &cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_put_short", ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     idc.idc_header.dfa           = ep->dfa_rma[rkey_p->lac];
@@ -184,13 +198,15 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
     ret = cxi_cq_emit_idc_put(iface->tx.cmdq, &idc, buffer, length);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_put_short", ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_iface_tx_ring(iface);
     uct_cxi_ep_tx_commit(ep, iface);
 
     UCT_TL_EP_STAT_OP(&ep->super, PUT, SHORT, length);
+    ucs_trace_data("PUT_SHORT [length %zu remote_addr 0x%lx]", (size_t)(length),
+                   (unsigned long)remote_addr);
     return UCS_OK;
 }
 
@@ -226,16 +242,21 @@ ssize_t uct_cxi_ep_put_bcopy(uct_ep_h tl_ep, uct_pack_callback_t pack_cb,
     ucs_status_t status;
 
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     desc = ucs_mpool_get(&iface->tx.desc_pool);
     if (ucs_unlikely(desc == NULL)) {
         UCT_TL_IFACE_STAT_TX_NO_DESC(&iface->super);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     length = pack_cb(desc + 1, arg);
+    if (length == 0) {
+        ucs_mpool_put(desc);
+        ucs_trace_data("PUT_BCOPY [length 0]");
+        return 0;
+    }
 
     uct_cxi_send_op_set(&desc->op, ep, NULL, uct_cxi_send_desc_put_comp);
 
@@ -258,6 +279,8 @@ ssize_t uct_cxi_ep_put_bcopy(uct_ep_h tl_ep, uct_pack_callback_t pack_cb,
     }
 
     UCT_TL_EP_STAT_OP(&ep->super, PUT, BCOPY, length);
+    ucs_trace_data("PUT_BCOPY [length %zu remote_addr 0x%lx]", (size_t)(length),
+                   (unsigned long)remote_addr);
     return length;
 }
 
@@ -276,14 +299,19 @@ ucs_status_t uct_cxi_ep_get_bcopy(uct_ep_h tl_ep,
 
     UCT_CHECK_LENGTH(length, 0, iface->tx.max_bcopy, "get_bcopy");
 
+    if (length == 0) {
+        ucs_trace_data("GET_BCOPY [length 0]");
+        return UCS_OK;
+    }
+
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     desc = ucs_mpool_get(&iface->tx.desc_pool);
     if (ucs_unlikely(desc == NULL)) {
         UCT_TL_IFACE_STAT_TX_NO_DESC(&iface->super);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_send_op_set(&desc->op, ep, comp, uct_cxi_get_bcopy_comp);
@@ -307,6 +335,8 @@ ucs_status_t uct_cxi_ep_get_bcopy(uct_ep_h tl_ep,
     }
 
     UCT_TL_EP_STAT_OP(&ep->super, GET, BCOPY, length);
+    ucs_trace_data("GET_BCOPY [length %zu remote_addr 0x%lx]", (size_t)(length),
+                   (unsigned long)remote_addr);
     return UCS_INPROGRESS;
 }
 
@@ -315,21 +345,29 @@ ucs_status_t uct_cxi_ep_put_zcopy(uct_ep_h tl_ep, const uct_iov_t *iov,
                                   size_t iovcnt, uint64_t remote_addr,
                                   uct_rkey_t rkey, uct_completion_t *comp)
 {
-    uct_cxi_ep_t *ep               = ucs_derived_of(tl_ep, uct_cxi_ep_t);
-    uct_cxi_iface_t *iface         = uct_cxi_ep_iface(ep);
-    const uct_cxi_rkey_t *rkey_p   = (const uct_cxi_rkey_t*)(uintptr_t)rkey;
-    uct_cxi_mem_handle_t *local_mh = (uct_cxi_mem_handle_t*)iov[0].memh;
-    struct c_full_dma_cmd cmd      = {};
+    uct_cxi_ep_t *ep             = ucs_derived_of(tl_ep, uct_cxi_ep_t);
+    uct_cxi_iface_t *iface       = uct_cxi_ep_iface(ep);
+    const uct_cxi_rkey_t *rkey_p = (const uct_cxi_rkey_t*)(uintptr_t)rkey;
+    uct_cxi_mem_handle_t *local_mh;
+    struct c_full_dma_cmd cmd = {};
     uct_cxi_send_op_t *op;
     ucs_status_t status;
 
+    /* Nothing to move; an empty buffer comes with no memory handle or rkey. */
+    if ((iovcnt == 0) || (uct_iov_get_length(iov) == 0)) {
+        ucs_trace_data("PUT_ZCOPY [length 0]");
+        return UCS_OK;
+    }
+
+    local_mh = (uct_cxi_mem_handle_t*)iov[0].memh;
+
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     op = ucs_mpool_get(&iface->tx.op_pool);
     if (ucs_unlikely(op == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_send_op_set(op, ep, comp, NULL);
@@ -353,6 +391,9 @@ ucs_status_t uct_cxi_ep_put_zcopy(uct_ep_h tl_ep, const uct_iov_t *iov,
     }
 
     UCT_TL_EP_STAT_OP(&ep->super, PUT, ZCOPY, uct_iov_get_length(iov));
+    ucs_trace_data("PUT_ZCOPY [length %zu remote_addr 0x%lx]",
+                   (size_t)(uct_iov_get_length(iov)),
+                   (unsigned long)remote_addr);
     return UCS_INPROGRESS;
 }
 
@@ -361,21 +402,29 @@ ucs_status_t uct_cxi_ep_get_zcopy(uct_ep_h tl_ep, const uct_iov_t *iov,
                                   size_t iovcnt, uint64_t remote_addr,
                                   uct_rkey_t rkey, uct_completion_t *comp)
 {
-    uct_cxi_ep_t *ep               = ucs_derived_of(tl_ep, uct_cxi_ep_t);
-    uct_cxi_iface_t *iface         = uct_cxi_ep_iface(ep);
-    const uct_cxi_rkey_t *rkey_p   = (const uct_cxi_rkey_t*)(uintptr_t)rkey;
-    uct_cxi_mem_handle_t *local_mh = (uct_cxi_mem_handle_t*)iov[0].memh;
-    struct c_full_dma_cmd cmd      = {};
+    uct_cxi_ep_t *ep             = ucs_derived_of(tl_ep, uct_cxi_ep_t);
+    uct_cxi_iface_t *iface       = uct_cxi_ep_iface(ep);
+    const uct_cxi_rkey_t *rkey_p = (const uct_cxi_rkey_t*)(uintptr_t)rkey;
+    uct_cxi_mem_handle_t *local_mh;
+    struct c_full_dma_cmd cmd = {};
     uct_cxi_send_op_t *op;
     ucs_status_t status;
 
+    /* Nothing to move; an empty buffer comes with no memory handle or rkey. */
+    if ((iovcnt == 0) || (uct_iov_get_length(iov) == 0)) {
+        ucs_trace_data("GET_ZCOPY [length 0]");
+        return UCS_OK;
+    }
+
+    local_mh = (uct_cxi_mem_handle_t*)iov[0].memh;
+
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     op = ucs_mpool_get(&iface->tx.op_pool);
     if (ucs_unlikely(op == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_send_op_set(op, ep, comp, NULL);
@@ -396,5 +445,8 @@ ucs_status_t uct_cxi_ep_get_zcopy(uct_ep_h tl_ep, const uct_iov_t *iov,
     }
 
     UCT_TL_EP_STAT_OP(&ep->super, GET, ZCOPY, uct_iov_get_length(iov));
+    ucs_trace_data("GET_ZCOPY [length %zu remote_addr 0x%lx]",
+                   (size_t)(uct_iov_get_length(iov)),
+                   (unsigned long)remote_addr);
     return UCS_INPROGRESS;
 }

@@ -49,12 +49,14 @@ ucs_status_t uct_cxi_ep_create(const uct_ep_params_t *params, uct_ep_h *ep_p)
     dev_addr   = (const uct_cxi_device_addr_t*)params->dev_addr;
     iface_addr = (const uct_cxi_iface_addr_t*)params->iface_addr;
 
-    ep->rem_nid            = dev_addr->nid;
-    ep->rem_pid            = iface_addr->pid;
-    ep->outstanding        = 0;
+    ep->rem_nid     = dev_addr->nid;
+    ep->rem_pid     = iface_addr->pid;
+    ep->outstanding = 0;
     ucs_queue_head_init(&ep->flush_q);
     ep->rndv_hdr_announced = 0;
     ep->destroyed          = 0;
+    ep->no_resource        = 0;
+    ep->pending_running    = 0;
     ucs_arbiter_group_init(&ep->arb_group);
 
 #ifndef UCT_CXI_DISABLE_FC
@@ -115,6 +117,12 @@ void uct_cxi_ep_destroy(uct_ep_h tl_ep)
     }
 #endif
 
+    /* The sends complete here, and with them their completions, as the user
+     * may release the buffers once the ep is gone. */
+    if (ep->outstanding > 0) {
+        uct_cxi_iface_ep_drain(iface, ep, iface->tx.ep_drain_sec);
+    }
+
     if (ep->outstanding == 0) {
         uct_cxi_ep_free(ep);
         return;
@@ -148,8 +156,8 @@ uct_cxi_ep_process_pending(ucs_arbiter_t *arbiter, ucs_arbiter_group_t *group,
                            ucs_arbiter_elem_t *elem, void *arg)
 {
     uct_pending_req_t *req = ucs_container_of(elem, uct_pending_req_t, priv);
-#ifndef UCT_CXI_DISABLE_FC
     uct_cxi_ep_t *ep       = ucs_container_of(group, uct_cxi_ep_t, arb_group);
+#ifndef UCT_CXI_DISABLE_FC
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
 #endif
     ucs_status_t status;
@@ -158,7 +166,9 @@ uct_cxi_ep_process_pending(ucs_arbiter_t *arbiter, ucs_arbiter_group_t *group,
     iface->tx.credit_block = 0;
 #endif
 
-    status = req->func(req);
+    ep->pending_running = 1;
+    status              = req->func(req);
+    ep->pending_running = 0;
     ucs_trace("cxi pending: process req=%p func=%p status=%s", req,
               (void*)req->func, ucs_status_string(status));
     if (status == UCS_OK) {
@@ -187,7 +197,14 @@ uct_cxi_ep_pending_add(uct_ep_h tl_ep, uct_pending_req_t *n, unsigned flags)
     uct_cxi_ep_t *ep       = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
 
+    /* Resources are there unless a send was just refused: the caller sends
+     * instead, and only a refusal brings it back here. */
+    if (!ep->no_resource && ucs_arbiter_group_is_empty(&ep->arb_group)) {
+        return UCS_ERR_BUSY;
+    }
+
     uct_pending_req_arb_group_push(&ep->arb_group, n);
+    UCT_TL_EP_STAT_PEND(&ep->super);
     ucs_arbiter_group_schedule(&iface->tx.arbiter, &ep->arb_group);
     ucs_trace("cxi pending: add ep=%p req=%p func=%p", ep, n, (void*)n->func);
     return UCS_OK;
@@ -222,14 +239,22 @@ void uct_cxi_ep_pending_purge(uct_ep_h tl_ep, uct_pending_purge_callback_t cb,
 
 /*
  * UCS_OK once every send on this EP is acknowledged, else UCS_INPROGRESS: with
- * \a comp, it is invoked then. Any number of flushes may be in progress; each
- * completes once nothing is outstanding, which covers the sends before it.
+ * \a comp, it is invoked then; UCS_ERR_NO_RESOURCE while sends are pending.
+ * Any number of flushes may be in progress; each completes once nothing is
+ * outstanding, which covers the sends before it.
  */
 ucs_status_t
 uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
 {
     uct_cxi_ep_t *ep = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_flush_t *flush;
+
+    /* Sends still waiting on the pending queue are not outstanding, but a flush
+     * covers them: it has to queue behind them. A request being dispatched is
+     * the head of the queue, so nothing is ahead of it. */
+    if (!ep->pending_running && !ucs_arbiter_group_is_empty(&ep->arb_group)) {
+        return uct_cxi_ep_no_resource(ep);
+    }
 
     if (ep->outstanding == 0) {
         UCT_TL_EP_STAT_FLUSH(&ep->super);
@@ -293,15 +318,40 @@ ucs_status_t uct_cxi_ep_fence(uct_ep_h tl_ep, unsigned flags)
 {
     uct_cxi_ep_t *ep       = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
+    ucs_time_t deadline    = 0;
     int ret;
 
     ret = cxi_cq_emit_cq_cmd(iface->tx.cmdq, C_CMD_CQ_FENCE);
-    if (ucs_unlikely(ret != 0)) {
-        return UCS_ERR_NO_RESOURCE;
+    while (ucs_unlikely(ret != 0)) {
+        /* The API gives fence no way to refuse: let the NIC drain the ring. */
+        if (deadline == 0) {
+            deadline = ucs_get_time() + ucs_time_from_sec(1.0);
+        } else if (ucs_get_time() > deadline) {
+            ucs_error("cxi ep %p: no command queue space for a fence", ep);
+            return UCS_ERR_IO_ERROR;
+        }
+
+        cxi_cq_ring(iface->tx.cmdq);
+        ret = cxi_cq_emit_cq_cmd(iface->tx.cmdq, C_CMD_CQ_FENCE);
     }
 
     uct_cxi_iface_tx_ring(iface);
 
     UCT_TL_EP_STAT_FENCE(&ep->super);
     return UCS_OK;
+}
+
+int uct_cxi_ep_is_connected(uct_ep_h tl_ep,
+                            const uct_ep_is_connected_params_t *params)
+{
+    uct_cxi_ep_t *ep = ucs_derived_of(tl_ep, uct_cxi_ep_t);
+    const uct_cxi_device_addr_t *dev_addr;
+    const uct_cxi_iface_addr_t *iface_addr;
+
+    UCT_EP_IS_CONNECTED_CHECK_DEV_IFACE_ADDRS(params);
+
+    dev_addr   = (const uct_cxi_device_addr_t*)params->device_addr;
+    iface_addr = (const uct_cxi_iface_addr_t*)params->iface_addr;
+
+    return (ep->rem_nid == dev_addr->nid) && (ep->rem_pid == iface_addr->pid);
 }

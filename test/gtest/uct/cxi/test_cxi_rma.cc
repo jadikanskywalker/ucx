@@ -23,7 +23,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_rma.h"
@@ -42,7 +42,8 @@
  *
  * Inherits the two-entity setup and all memory helpers from test_cxi_rma_base.
  */
-class test_cxi_rma : public test_cxi_rma_base {};
+class test_cxi_rma : public test_cxi_rma_base {
+};
 
 
 /* -------------------------------------------------------------------------
@@ -57,9 +58,8 @@ class test_cxi_rma : public test_cxi_rma_base {};
  * src (sender side) is filled with 0xAB; dst (receiver side) starts zeroed.
  * After flush dst must equal src.
  */
-UCS_TEST_P(test_cxi_rma, put_zcopy_single)
-{
-    static const size_t  SIZE = 4 * UCS_KBYTE;
+UCS_TEST_P(test_cxi_rma, put_zcopy_single) {
+    static const size_t SIZE = 4 * UCS_KBYTE;
 
     std::vector<uint8_t> src(SIZE, 0xAB);
     std::vector<uint8_t> dst(SIZE, 0x00);
@@ -67,7 +67,7 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_single)
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    uct_mem_h src_memh = reg(sender(),   src.data(), SIZE);
+    uct_mem_h src_memh = reg(sender(), src.data(), SIZE);
     uct_mem_h dst_memh = reg(receiver(), dst.data(), SIZE);
 
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
@@ -75,8 +75,8 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_single)
 
     std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     uct_iov_t iov;
     iov.buffer = src.data();
@@ -86,8 +86,8 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_single)
     iov.count  = 1;
 
     ucs_status_t status = uct_ep_put_zcopy(ep, &iov, 1,
-                                            (uint64_t)(uintptr_t)dst.data(),
-                                            rkey_bundle.rkey, NULL);
+                                           (uint64_t)(uintptr_t)dst.data(),
+                                           rkey_bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, (int)status)
             << "ep_put_zcopy must return UCS_INPROGRESS";
 
@@ -96,7 +96,7 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_single)
     EXPECT_EQ(src, dst) << "PUT data mismatch";
 
     uct_rkey_release(GetParam()->component, &rkey_bundle);
-    dereg(sender(),   src_memh);
+    dereg(sender(), src_memh);
     dereg(receiver(), dst_memh);
 }
 
@@ -107,9 +107,8 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_single)
  * into the NIC command — no local mem_reg needed for the source.  The
  * trailing DMA fence ensures ep_flush waits for ordered completion.
  */
-UCS_TEST_P(test_cxi_rma, put_short_single)
-{
-    static const size_t  SIZE = 64;
+UCS_TEST_P(test_cxi_rma, put_short_single) {
+    static const size_t SIZE = 64;
 
     std::vector<uint8_t> src(SIZE, 0x5A);
     std::vector<uint8_t> dst(SIZE, 0x00);
@@ -123,14 +122,13 @@ UCS_TEST_P(test_cxi_rma, put_short_single)
 
     std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     /* ep_put_short takes a plain pointer — no iov, no local memh. */
-    ucs_status_t status = uct_ep_put_short(ep,
-                                            src.data(), (unsigned)SIZE,
-                                            (uint64_t)(uintptr_t)dst.data(),
-                                            rkey_bundle.rkey);
+    ucs_status_t status = uct_ep_put_short(ep, src.data(), (unsigned)SIZE,
+                                           (uint64_t)(uintptr_t)dst.data(),
+                                           rkey_bundle.rkey);
     ASSERT_EQ(UCS_OK, (int)status) << "ep_put_short must return UCS_OK";
 
     /* Flush waits for the fence DMA ACK — guarantees remote visibility. */
@@ -153,12 +151,12 @@ UCS_TEST_P(test_cxi_rma, put_short_single)
  * Only the remote source needs registration; the local destination is the
  * iface scratch buffer (already registered at iface_open).
  */
-UCS_TEST_P(test_cxi_rma, get_short_single)
-{
-    static const size_t  SIZE = 64;
+UCS_TEST_P(test_cxi_rma, get_short_single) {
+    static const size_t SIZE = 64;
 
     std::vector<uint8_t> src(SIZE, 0xC3); /* remote source — on receiver */
-    std::vector<uint8_t> dst(SIZE, 0x00); /* local result  — filled by get_short */
+    std::vector<uint8_t> dst(SIZE,
+                             0x00); /* local result  — filled by get_short */
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -169,14 +167,13 @@ UCS_TEST_P(test_cxi_rma, get_short_single)
 
     std::string rkey_buf = pack_rkey(receiver(), src_memh, src.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     /* ep_get_short blocks until C_EVENT_REPLY and copies into dst directly. */
-    ucs_status_t status = uct_ep_get_short(ep,
-                                            dst.data(), (unsigned)SIZE,
-                                            (uint64_t)(uintptr_t)src.data(),
-                                            rkey_bundle.rkey);
+    ucs_status_t status = uct_ep_get_short(ep, dst.data(), (unsigned)SIZE,
+                                           (uint64_t)(uintptr_t)src.data(),
+                                           rkey_bundle.rkey);
     ASSERT_EQ(UCS_OK, (int)status) << "ep_get_short must return UCS_OK";
 
     EXPECT_EQ(src, dst) << "get_short data mismatch";
@@ -192,18 +189,16 @@ UCS_TEST_P(test_cxi_rma, get_short_single)
  * Since get_short is synchronous (spins until complete), each call must
  * return the correct data before the next is issued.
  */
-UCS_TEST_P(test_cxi_rma, get_short_multiple)
-{
+UCS_TEST_P(test_cxi_rma, get_short_multiple) {
     static const size_t STRIDE = 16;
-    static const int    N_OPS  = 8;
+    static const int N_OPS     = 8;
     static const size_t TOTAL  = (size_t)N_OPS * STRIDE;
 
     /* Each stride holds a distinct fill byte so mis-routing is detectable. */
     std::vector<uint8_t> src(TOTAL);
     for (int i = 0; i < N_OPS; ++i) {
         std::fill(src.begin() + (size_t)i * STRIDE,
-                  src.begin() + (size_t)(i + 1) * STRIDE,
-                  (uint8_t)(0x10 + i));
+                  src.begin() + (size_t)(i + 1) * STRIDE, (uint8_t)(0x10 + i));
     }
 
     cxi_connect(sender(), 0, receiver());
@@ -214,18 +209,16 @@ UCS_TEST_P(test_cxi_rma, get_short_multiple)
 
     std::string rkey_buf = pack_rkey(receiver(), src_memh, src.data(), TOTAL);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     for (int i = 0; i < N_OPS; ++i) {
         std::vector<uint8_t> dst(STRIDE, 0x00);
 
-        ucs_status_t status =
-                uct_ep_get_short(ep,
-                                 dst.data(), (unsigned)STRIDE,
-                                 (uint64_t)(uintptr_t)(src.data() +
-                                                       (size_t)i * STRIDE),
-                                 rkey_bundle.rkey);
+        ucs_status_t status = uct_ep_get_short(
+                ep, dst.data(), (unsigned)STRIDE,
+                (uint64_t)(uintptr_t)(src.data() + (size_t)i * STRIDE),
+                rkey_bundle.rkey);
         ASSERT_EQ(UCS_OK, (int)status) << "get_short op " << i;
 
         std::vector<uint8_t> expected(STRIDE, (uint8_t)(0x10 + i));
@@ -240,11 +233,10 @@ UCS_TEST_P(test_cxi_rma, get_short_multiple)
  * Post N back-to-back ep_put_zcopy operations targeting distinct 4 KB regions,
  * then flush and verify all regions were written correctly.
  */
-UCS_TEST_P(test_cxi_rma, put_zcopy_multiple)
-{
-    static const size_t  STRIDE = 4 * UCS_KBYTE;
-    static const int     N_OPS  = 8;
-    static const size_t  TOTAL  = (size_t)N_OPS * STRIDE;
+UCS_TEST_P(test_cxi_rma, put_zcopy_multiple) {
+    static const size_t STRIDE = 4 * UCS_KBYTE;
+    static const int N_OPS     = 8;
+    static const size_t TOTAL  = (size_t)N_OPS * STRIDE;
 
     std::vector<uint8_t> src(TOTAL, 0xCD);
     std::vector<uint8_t> dst(TOTAL, 0x00);
@@ -252,7 +244,7 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_multiple)
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    uct_mem_h src_memh = reg(sender(),   src.data(), TOTAL);
+    uct_mem_h src_memh = reg(sender(), src.data(), TOTAL);
     uct_mem_h dst_memh = reg(receiver(), dst.data(), TOTAL);
 
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
@@ -260,8 +252,8 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_multiple)
 
     std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst.data(), TOTAL);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     for (int i = 0; i < N_OPS; ++i) {
         uct_iov_t iov;
@@ -271,11 +263,10 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_multiple)
         iov.stride = 0;
         iov.count  = 1;
 
-        ucs_status_t status =
-                uct_ep_put_zcopy(ep, &iov, 1,
-                                 (uint64_t)(uintptr_t)(dst.data() +
-                                                       (size_t)i * STRIDE),
-                                 rkey_bundle.rkey, NULL);
+        ucs_status_t status = uct_ep_put_zcopy(
+                ep, &iov, 1,
+                (uint64_t)(uintptr_t)(dst.data() + (size_t)i * STRIDE),
+                rkey_bundle.rkey, NULL);
         ASSERT_EQ(UCS_INPROGRESS, (int)status) << "PUT op " << i;
     }
 
@@ -284,7 +275,7 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_multiple)
     EXPECT_EQ(src, dst) << "PUT data mismatch in put_zcopy_multiple";
 
     uct_rkey_release(GetParam()->component, &rkey_bundle);
-    dereg(sender(),   src_memh);
+    dereg(sender(), src_memh);
     dereg(receiver(), dst_memh);
 }
 
@@ -302,9 +293,8 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_multiple)
  * The sender GETs from the receiver's src into the sender's dst.
  * After C_EVENT_REPLY dst must equal src.
  */
-UCS_TEST_P(test_cxi_rma, get_zcopy_single)
-{
-    static const size_t  SIZE = 4 * UCS_KBYTE;
+UCS_TEST_P(test_cxi_rma, get_zcopy_single) {
+    static const size_t SIZE = 4 * UCS_KBYTE;
 
     std::vector<uint8_t> src(SIZE, 0xEF); /* remote source — on receiver side */
     std::vector<uint8_t> dst(SIZE, 0x00); /* local sink   — on sender side    */
@@ -312,9 +302,10 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_single)
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    /* Register src on the receiver's MD (remote) and dst on the sender's MD (local). */
+    /* Register src on the receiver's MD (remote) and dst on the sender's MD
+     * (local). */
     uct_mem_h src_memh = reg(receiver(), src.data(), SIZE);
-    uct_mem_h dst_memh = reg(sender(),   dst.data(), SIZE);
+    uct_mem_h dst_memh = reg(sender(), dst.data(), SIZE);
 
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
@@ -322,8 +313,8 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_single)
     /* Pack the rkey for the remote source buffer. */
     std::string rkey_buf = pack_rkey(receiver(), src_memh, src.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     /*
      * iov describes the LOCAL destination buffer (where the NIC will write).
@@ -337,8 +328,8 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_single)
     iov.count  = 1;
 
     ucs_status_t status = uct_ep_get_zcopy(ep, &iov, 1,
-                                            (uint64_t)(uintptr_t)src.data(),
-                                            rkey_bundle.rkey, NULL);
+                                           (uint64_t)(uintptr_t)src.data(),
+                                           rkey_bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, (int)status)
             << "ep_get_zcopy must return UCS_INPROGRESS";
 
@@ -349,41 +340,39 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_single)
 
     uct_rkey_release(GetParam()->component, &rkey_bundle);
     dereg(receiver(), src_memh);
-    dereg(sender(),   dst_memh);
+    dereg(sender(), dst_memh);
 }
 
 /**
  * Post N back-to-back ep_get_zcopy operations from distinct 4 KB regions of
  * the receiver's buffer, flush, and verify all local regions match.
  */
-UCS_TEST_P(test_cxi_rma, get_zcopy_multiple)
-{
-    static const size_t  STRIDE = 4 * UCS_KBYTE;
-    static const int     N_OPS  = 8;
-    static const size_t  TOTAL  = (size_t)N_OPS * STRIDE;
+UCS_TEST_P(test_cxi_rma, get_zcopy_multiple) {
+    static const size_t STRIDE = 4 * UCS_KBYTE;
+    static const int N_OPS     = 8;
+    static const size_t TOTAL  = (size_t)N_OPS * STRIDE;
 
     /* Each stride gets a distinct fill byte so mis-routing is detectable. */
     std::vector<uint8_t> src(TOTAL);
     std::vector<uint8_t> dst(TOTAL, 0x00);
     for (int i = 0; i < N_OPS; ++i) {
         std::fill(src.begin() + (size_t)i * STRIDE,
-                  src.begin() + (size_t)(i + 1) * STRIDE,
-                  (uint8_t)(0x10 + i));
+                  src.begin() + (size_t)(i + 1) * STRIDE, (uint8_t)(0x10 + i));
     }
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
     uct_mem_h src_memh = reg(receiver(), src.data(), TOTAL);
-    uct_mem_h dst_memh = reg(sender(),   dst.data(), TOTAL);
+    uct_mem_h dst_memh = reg(sender(), dst.data(), TOTAL);
 
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
 
     std::string rkey_buf = pack_rkey(receiver(), src_memh, src.data(), TOTAL);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     for (int i = 0; i < N_OPS; ++i) {
         uct_iov_t iov;
@@ -393,11 +382,10 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_multiple)
         iov.stride = 0;
         iov.count  = 1;
 
-        ucs_status_t status =
-                uct_ep_get_zcopy(ep, &iov, 1,
-                                 (uint64_t)(uintptr_t)(src.data() +
-                                                       (size_t)i * STRIDE),
-                                 rkey_bundle.rkey, NULL);
+        ucs_status_t status = uct_ep_get_zcopy(
+                ep, &iov, 1,
+                (uint64_t)(uintptr_t)(src.data() + (size_t)i * STRIDE),
+                rkey_bundle.rkey, NULL);
         ASSERT_EQ(UCS_INPROGRESS, (int)status) << "GET op " << i;
     }
 
@@ -407,7 +395,7 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_multiple)
 
     uct_rkey_release(GetParam()->component, &rkey_bundle);
     dereg(receiver(), src_memh);
-    dereg(sender(),   dst_memh);
+    dereg(sender(), dst_memh);
 }
 
 
@@ -423,8 +411,7 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_multiple)
  * pack_cb fills the bounce buffer with 0x5A.  After flush the receiver's
  * dst must be all 0x5A (loopback: same physical NIC, pointer is accessible).
  */
-UCS_TEST_P(test_cxi_rma, put_bcopy_single)
-{
+UCS_TEST_P(test_cxi_rma, put_bcopy_single) {
     static const size_t SIZE = 128;
 
     std::vector<uint8_t> dst(SIZE, 0x00);
@@ -437,22 +424,25 @@ UCS_TEST_P(test_cxi_rma, put_bcopy_single)
 
     std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
-    struct pack_arg { size_t size; uint8_t fill; };
-    pack_arg parg = { SIZE, 0x5A };
+    struct pack_arg {
+        size_t  size;
+        uint8_t fill;
+    };
+    pack_arg parg = {SIZE, 0x5A};
 
     /* Non-capturing lambda converts to C function pointer. */
     auto pack_fn = [](void *buf, void *arg) -> size_t {
-        pack_arg *pa = static_cast<pack_arg *>(arg);
+        pack_arg *pa = static_cast<pack_arg*>(arg);
         memset(buf, pa->fill, pa->size);
         return pa->size;
     };
 
     ssize_t packed = uct_ep_put_bcopy(ep, pack_fn, &parg,
-                                       (uint64_t)(uintptr_t)dst.data(),
-                                       rkey_bundle.rkey);
+                                      (uint64_t)(uintptr_t)dst.data(),
+                                      rkey_bundle.rkey);
     ASSERT_EQ((ssize_t)SIZE, packed) << "put_bcopy must return bytes packed";
 
     flush_ep(sender(), ep);
@@ -468,11 +458,10 @@ UCS_TEST_P(test_cxi_rma, put_bcopy_single)
  * Post N back-to-back ep_put_bcopy operations, each targeting a distinct
  * 512-byte stride with a unique fill pattern, then flush and verify all.
  */
-UCS_TEST_P(test_cxi_rma, put_bcopy_multiple)
-{
-    static const size_t  STRIDE = 512;
-    static const int     N_OPS  = 8;
-    static const size_t  TOTAL  = (size_t)N_OPS * STRIDE;
+UCS_TEST_P(test_cxi_rma, put_bcopy_multiple) {
+    static const size_t STRIDE = 512;
+    static const int N_OPS     = 8;
+    static const size_t TOTAL  = (size_t)N_OPS * STRIDE;
 
     std::vector<uint8_t> dst(TOTAL, 0x00);
 
@@ -484,19 +473,22 @@ UCS_TEST_P(test_cxi_rma, put_bcopy_multiple)
 
     std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst.data(), TOTAL);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
-    struct pack_arg { size_t size; uint8_t fill; };
+    struct pack_arg {
+        size_t  size;
+        uint8_t fill;
+    };
     auto pack_fn = [](void *buf, void *arg) -> size_t {
-        pack_arg *pa = static_cast<pack_arg *>(arg);
+        pack_arg *pa = static_cast<pack_arg*>(arg);
         memset(buf, pa->fill, pa->size);
         return pa->size;
     };
 
     /* Post all N ops before flushing. */
     for (int i = 0; i < N_OPS; ++i) {
-        pack_arg parg = { STRIDE, (uint8_t)(0x10 + i) };
+        pack_arg parg  = {STRIDE, (uint8_t)(0x10 + i)};
         ssize_t packed = uct_ep_put_bcopy(
                 ep, pack_fn, &parg,
                 (uint64_t)(uintptr_t)(dst.data() + (size_t)i * STRIDE),
@@ -509,7 +501,8 @@ UCS_TEST_P(test_cxi_rma, put_bcopy_multiple)
     for (int i = 0; i < N_OPS; ++i) {
         std::vector<uint8_t> expected(STRIDE, (uint8_t)(0x10 + i));
         std::vector<uint8_t> got(dst.begin() + (long)((size_t)i * STRIDE),
-                                  dst.begin() + (long)((size_t)(i + 1) * STRIDE));
+                                 dst.begin() +
+                                         (long)((size_t)(i + 1) * STRIDE));
         EXPECT_EQ(expected, got) << "put_bcopy data mismatch at stride " << i;
     }
 
@@ -532,12 +525,12 @@ UCS_TEST_P(test_cxi_rma, put_bcopy_multiple)
  * unpack_cb (which memcpy's to dst) on C_EVENT_REPLY.  After flush dst
  * must equal src.
  */
-UCS_TEST_P(test_cxi_rma, get_bcopy_single)
-{
+UCS_TEST_P(test_cxi_rma, get_bcopy_single) {
     static const size_t SIZE = 128;
 
     std::vector<uint8_t> src(SIZE, 0xC3); /* remote source — on receiver */
-    std::vector<uint8_t> dst(SIZE, 0x00); /* local result  — filled by unpack_cb */
+    std::vector<uint8_t> dst(SIZE,
+                             0x00); /* local result  — filled by unpack_cb */
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -547,19 +540,19 @@ UCS_TEST_P(test_cxi_rma, get_bcopy_single)
 
     std::string rkey_buf = pack_rkey(receiver(), src_memh, src.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     /* Non-capturing lambda: arg = local dst buffer pointer. */
     auto unpack_fn = [](void *arg, const void *src_buf, size_t len) {
         memcpy(arg, src_buf, len);
     };
 
-    ucs_status_t status = uct_ep_get_bcopy(ep,
-                                            unpack_fn, dst.data(), SIZE,
-                                            (uint64_t)(uintptr_t)src.data(),
-                                            rkey_bundle.rkey, NULL);
-    ASSERT_EQ(UCS_INPROGRESS, (int)status) << "get_bcopy must return UCS_INPROGRESS";
+    ucs_status_t status = uct_ep_get_bcopy(ep, unpack_fn, dst.data(), SIZE,
+                                           (uint64_t)(uintptr_t)src.data(),
+                                           rkey_bundle.rkey, NULL);
+    ASSERT_EQ(UCS_INPROGRESS, (int)status)
+            << "get_bcopy must return UCS_INPROGRESS";
 
     /* unpack_cb is called from iface_progress before ep->outstanding drops;
      * flush_ep polls until outstanding == 0, so dst is ready on return. */
@@ -575,17 +568,15 @@ UCS_TEST_P(test_cxi_rma, get_bcopy_single)
  * Post N back-to-back ep_get_bcopy operations from distinct strides, each
  * with its own unpack destination, then flush and verify all.
  */
-UCS_TEST_P(test_cxi_rma, get_bcopy_multiple)
-{
-    static const size_t  STRIDE = 64;
-    static const int     N_OPS  = 8;
-    static const size_t  TOTAL  = (size_t)N_OPS * STRIDE;
+UCS_TEST_P(test_cxi_rma, get_bcopy_multiple) {
+    static const size_t STRIDE = 64;
+    static const int N_OPS     = 8;
+    static const size_t TOTAL  = (size_t)N_OPS * STRIDE;
 
     std::vector<uint8_t> src(TOTAL);
     for (int i = 0; i < N_OPS; ++i) {
         std::fill(src.begin() + (size_t)i * STRIDE,
-                  src.begin() + (size_t)(i + 1) * STRIDE,
-                  (uint8_t)(0x10 + i));
+                  src.begin() + (size_t)(i + 1) * STRIDE, (uint8_t)(0x10 + i));
     }
 
     /* Flat destination buffer; each get_bcopy writes to its own stride. */
@@ -599,8 +590,8 @@ UCS_TEST_P(test_cxi_rma, get_bcopy_multiple)
 
     std::string rkey_buf = pack_rkey(receiver(), src_memh, src.data(), TOTAL);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     auto unpack_fn = [](void *arg, const void *src_buf, size_t len) {
         memcpy(arg, src_buf, len);
@@ -609,9 +600,8 @@ UCS_TEST_P(test_cxi_rma, get_bcopy_multiple)
     for (int i = 0; i < N_OPS; ++i) {
         ucs_status_t status = uct_ep_get_bcopy(
                 ep, unpack_fn,
-                dst.data() + (size_t)i * STRIDE,  /* arg = per-op dst stride */
-                STRIDE,
-                (uint64_t)(uintptr_t)(src.data() + (size_t)i * STRIDE),
+                dst.data() + (size_t)i * STRIDE, /* arg = per-op dst stride */
+                STRIDE, (uint64_t)(uintptr_t)(src.data() + (size_t)i * STRIDE),
                 rkey_bundle.rkey, NULL);
         ASSERT_EQ(UCS_INPROGRESS, (int)status) << "get_bcopy op " << i;
     }
@@ -649,15 +639,15 @@ UCS_TEST_P(test_cxi_rma, get_bcopy_multiple)
  */
 static uint8_t *nonaligned_ptr(std::vector<uint8_t> &backing, size_t offset)
 {
-    const size_t    pgsz    = ucs_get_page_size();
+    const size_t pgsz       = ucs_get_page_size();
     const uintptr_t base    = (uintptr_t)backing.data();
     const uintptr_t aligned = (base + pgsz - 1) & ~(pgsz - 1);
-    return reinterpret_cast<uint8_t *>(aligned) + offset;
+    return reinterpret_cast<uint8_t*>(aligned) + offset;
 }
 
-static const size_t NONALIGNED_SIZE   = 64;
-static const size_t NONALIGNED_OFFSET = 7;   /* remote buffer at page + 7 */
-static const size_t NONALIGNED_OFFSET2 = 3;  /* local  buffer at page + 3 */
+static const size_t NONALIGNED_SIZE    = 64;
+static const size_t NONALIGNED_OFFSET  = 7; /* remote buffer at page + 7 */
+static const size_t NONALIGNED_OFFSET2 = 3; /* local  buffer at page + 3 */
 
 /**
  * ep_put_short with a non-page-aligned REMOTE target.
@@ -665,8 +655,7 @@ static const size_t NONALIGNED_OFFSET2 = 3;  /* local  buffer at page + 3 */
  * Tests the remote_offset formula: rkey->iova + remote_addr.
  * With the correct iova_offset, the NIC writes to page+7, not page+0.
  */
-UCS_TEST_P(test_cxi_rma, put_short_remote_nonaligned)
-{
+UCS_TEST_P(test_cxi_rma, put_short_remote_nonaligned) {
     const size_t pgsz = ucs_get_page_size();
     std::vector<uint8_t> backing(2 * pgsz, 0x00);
     uint8_t *dst = nonaligned_ptr(backing, NONALIGNED_OFFSET);
@@ -679,15 +668,16 @@ UCS_TEST_P(test_cxi_rma, put_short_remote_nonaligned)
     uct_mem_h dst_memh = reg(receiver(), dst, NONALIGNED_SIZE);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
 
-    std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst, NONALIGNED_SIZE);
+    std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst,
+                                     NONALIGNED_SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     ucs_status_t status = uct_ep_put_short(ep, src.data(),
-                                            (unsigned)NONALIGNED_SIZE,
-                                            (uint64_t)(uintptr_t)dst,
-                                            rkey_bundle.rkey);
+                                           (unsigned)NONALIGNED_SIZE,
+                                           (uint64_t)(uintptr_t)dst,
+                                           rkey_bundle.rkey);
     ASSERT_EQ(UCS_OK, (int)status);
     flush_ep(sender(), ep);
 
@@ -705,8 +695,7 @@ UCS_TEST_P(test_cxi_rma, put_short_remote_nonaligned)
  *
  * Tests both cmd.local_addr and remote_offset with the corrected formula.
  */
-UCS_TEST_P(test_cxi_rma, put_zcopy_nonaligned)
-{
+UCS_TEST_P(test_cxi_rma, put_zcopy_nonaligned) {
     const size_t pgsz = ucs_get_page_size();
     std::vector<uint8_t> src_backing(2 * pgsz, 0x00);
     std::vector<uint8_t> dst_backing(2 * pgsz, 0x00);
@@ -718,15 +707,16 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_nonaligned)
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
 
-    uct_mem_h src_memh = reg(sender(),   src, NONALIGNED_SIZE);
+    uct_mem_h src_memh = reg(sender(), src, NONALIGNED_SIZE);
     uct_mem_h dst_memh = reg(receiver(), dst, NONALIGNED_SIZE);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
 
-    std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst, NONALIGNED_SIZE);
+    std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst,
+                                     NONALIGNED_SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     uct_iov_t iov;
     iov.buffer = src;
@@ -736,8 +726,8 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_nonaligned)
     iov.count  = 1;
 
     ucs_status_t status = uct_ep_put_zcopy(ep, &iov, 1,
-                                            (uint64_t)(uintptr_t)dst,
-                                            rkey_bundle.rkey, NULL);
+                                           (uint64_t)(uintptr_t)dst,
+                                           rkey_bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, (int)status);
     flush_ep(sender(), ep);
 
@@ -746,7 +736,7 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_nonaligned)
     EXPECT_EQ(expected, got) << "put_zcopy non-aligned data mismatch";
 
     uct_rkey_release(GetParam()->component, &rkey_bundle);
-    dereg(sender(),   src_memh);
+    dereg(sender(), src_memh);
     dereg(receiver(), dst_memh);
 }
 
@@ -756,8 +746,7 @@ UCS_TEST_P(test_cxi_rma, put_zcopy_nonaligned)
  *
  * Tests both remote_offset and cmd.local_addr with the corrected formula.
  */
-UCS_TEST_P(test_cxi_rma, get_zcopy_nonaligned)
-{
+UCS_TEST_P(test_cxi_rma, get_zcopy_nonaligned) {
     const size_t pgsz = ucs_get_page_size();
     std::vector<uint8_t> src_backing(2 * pgsz, 0x00);
     std::vector<uint8_t> dst_backing(2 * pgsz, 0x00);
@@ -770,14 +759,15 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_nonaligned)
     uct_ep_h ep = sender().ep(0);
 
     uct_mem_h src_memh = reg(receiver(), src, NONALIGNED_SIZE);
-    uct_mem_h dst_memh = reg(sender(),   dst, NONALIGNED_SIZE);
+    uct_mem_h dst_memh = reg(sender(), dst, NONALIGNED_SIZE);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
 
-    std::string rkey_buf = pack_rkey(receiver(), src_memh, src, NONALIGNED_SIZE);
+    std::string rkey_buf = pack_rkey(receiver(), src_memh, src,
+                                     NONALIGNED_SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     uct_iov_t iov;
     iov.buffer = dst;
@@ -787,8 +777,8 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_nonaligned)
     iov.count  = 1;
 
     ucs_status_t status = uct_ep_get_zcopy(ep, &iov, 1,
-                                            (uint64_t)(uintptr_t)src,
-                                            rkey_bundle.rkey, NULL);
+                                           (uint64_t)(uintptr_t)src,
+                                           rkey_bundle.rkey, NULL);
     ASSERT_EQ(UCS_INPROGRESS, (int)status);
     flush_ep(sender(), ep);
 
@@ -798,7 +788,7 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_nonaligned)
 
     uct_rkey_release(GetParam()->component, &rkey_bundle);
     dereg(receiver(), src_memh);
-    dereg(sender(),   dst_memh);
+    dereg(sender(), dst_memh);
 }
 
 /**
@@ -807,8 +797,7 @@ UCS_TEST_P(test_cxi_rma, get_zcopy_nonaligned)
  * Tests the remote_offset formula for short GETs.
  * The local scratch buffer (get_short_buf) is always page-aligned.
  */
-UCS_TEST_P(test_cxi_rma, get_short_remote_nonaligned)
-{
+UCS_TEST_P(test_cxi_rma, get_short_remote_nonaligned) {
     const size_t pgsz = ucs_get_page_size();
     std::vector<uint8_t> src_backing(2 * pgsz, 0x00);
     uint8_t *src = nonaligned_ptr(src_backing, NONALIGNED_OFFSET);
@@ -823,15 +812,16 @@ UCS_TEST_P(test_cxi_rma, get_short_remote_nonaligned)
     uct_mem_h src_memh = reg(receiver(), src, NONALIGNED_SIZE);
     ASSERT_NE(static_cast<uct_mem_h>(nullptr), src_memh);
 
-    std::string rkey_buf = pack_rkey(receiver(), src_memh, src, NONALIGNED_SIZE);
+    std::string rkey_buf = pack_rkey(receiver(), src_memh, src,
+                                     NONALIGNED_SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     ucs_status_t status = uct_ep_get_short(ep, dst.data(),
-                                            (unsigned)NONALIGNED_SIZE,
-                                            (uint64_t)(uintptr_t)src,
-                                            rkey_bundle.rkey);
+                                           (unsigned)NONALIGNED_SIZE,
+                                           (uint64_t)(uintptr_t)src,
+                                           rkey_bundle.rkey);
     ASSERT_EQ(UCS_OK, (int)status);
 
     std::vector<uint8_t> expected(NONALIGNED_SIZE, 0xD3);
@@ -851,10 +841,9 @@ UCS_TEST_P(test_cxi_rma, get_short_remote_nonaligned)
  * cap is shrunk directly to a tiny value so the test is deterministic; with
  * the default configuration the op/bcopy pools run out long before it.
  */
-UCS_TEST_P(test_cxi_rma, tx_inflight_cap_holds_back_sends)
-{
-    static const size_t   SIZE = 64;
-    static const unsigned CAP  = 4;
+UCS_TEST_P(test_cxi_rma, tx_inflight_cap_holds_back_sends) {
+    static const size_t SIZE  = 64;
+    static const unsigned CAP = 4;
 
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
     siface->tx.max_inflight = CAP;
@@ -869,22 +858,22 @@ UCS_TEST_P(test_cxi_rma, tx_inflight_cap_holds_back_sends)
 
     std::string rkey_buf = pack_rkey(receiver(), dst_memh, dst.data(), SIZE);
     uct_rkey_bundle_t rkey_bundle;
-    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component,
-                                   rkey_buf.data(), &rkey_bundle));
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
 
     auto pack_fn = [](void *buf, void *arg) -> size_t {
         memset(buf, 0x5A, SIZE);
         return SIZE;
     };
-    auto send = [&]() {
+    auto send    = [&]() {
         return uct_ep_put_bcopy(ep, pack_fn, NULL,
-                                (uint64_t)(uintptr_t)dst.data(),
-                                rkey_bundle.rkey);
+                                   (uint64_t)(uintptr_t)dst.data(),
+                                   rkey_bundle.rkey);
     };
 
     /* No progress in between, so nothing completes: exactly CAP get in. */
     unsigned accepted = 0;
-    ssize_t  ret;
+    ssize_t ret;
     while ((ret = send()) == static_cast<ssize_t>(SIZE)) {
         accepted++;
         ASSERT_LE(accepted, 10 * CAP) << "the cap never held sends back";

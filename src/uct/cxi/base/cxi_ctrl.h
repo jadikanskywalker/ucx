@@ -112,9 +112,9 @@ void uct_cxi_ctrl_close(uct_cxi_iface_t *iface);
 
 /**
  * Send a control message to \a peer; UCS_ERR_NO_RESOURCE if there is no TX
- * slot for it. It takes one of the slots reserved for control messages if one is
- * free, else a regular one like any send. \a grant_slots and \a grant_units are
- * what a GRANT carries.
+ * slot for it. It takes one of the slots reserved for control messages if one
+ * is free, else a regular one like any send. \a grant_slots and \a grant_units
+ * are what a GRANT carries.
  */
 ucs_status_t uct_cxi_ctrl_send(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer,
                                unsigned type, uint64_t match_bits,

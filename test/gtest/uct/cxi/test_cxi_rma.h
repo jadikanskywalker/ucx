@@ -41,8 +41,8 @@ static inline void cxi_connect(Entity &from, unsigned idx, Entity &to)
     from.connect_to_iface(idx, to);
 
 #ifndef UCT_CXI_DISABLE_FC
-    uct_cxi_peer_t *peer     = ucs_derived_of(from.ep(idx), uct_cxi_ep_t)->peer;
-    ucs_time_t      deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+    uct_cxi_peer_t *peer = ucs_derived_of(from.ep(idx), uct_cxi_ep_t)->peer;
+    ucs_time_t deadline  = ucs_get_time() + ucs_time_from_sec(5.0);
 
     while ((peer != NULL) &&
            ((peer->state == UCT_CXI_PEER_DOWN) ||
@@ -67,14 +67,14 @@ static inline uct_cxi_peer_t *cxi_find_peer(Entity &ent, Entity &remote)
 {
     uct_cxi_iface_t *iface  = ucs_derived_of(ent.iface(), uct_cxi_iface_t);
     uct_cxi_iface_t *riface = ucs_derived_of(remote.iface(), uct_cxi_iface_t);
-    uint32_t         key    = CXI_MATCH_ID(uct_cxi_iface_md(iface)->pid_bits,
+    uint32_t key            = CXI_MATCH_ID(uct_cxi_iface_md(iface)->pid_bits,
                                            riface->domain->pid,
-                                           uct_cxi_iface_md(riface)->
-                                                   device.nid);
-    khiter_t         iter   = kh_get(uct_cxi_peer_hash, &iface->fc.peers, key);
+                                           uct_cxi_iface_md(riface)->device.nid);
+    khiter_t iter           = kh_get(uct_cxi_peer_hash, &iface->fc.peers, key);
 
     return (iter == kh_end(&iface->fc.peers)) ?
-           NULL : kh_value(&iface->fc.peers, iter);
+                   NULL :
+                   kh_value(&iface->fc.peers, iter);
 }
 
 /**
@@ -86,8 +86,8 @@ static inline uct_cxi_peer_t *cxi_find_peer(Entity &ent, Entity &remote)
  * grants, not of whether the credits were given back.)
  */
 template<typename Entity>
-static inline void cxi_expect_conserved(Entity &from, Entity &to,
-                                        double timeout_sec = 5.0)
+static inline void
+cxi_expect_conserved(Entity &from, Entity &to, double timeout_sec = 5.0)
 {
     uct_cxi_peer_t *tx = ucs_derived_of(from.ep(0), uct_cxi_ep_t)->peer;
     uct_cxi_peer_t *rx = cxi_find_peer(to, from);
@@ -95,12 +95,12 @@ static inline void cxi_expect_conserved(Entity &from, Entity &to,
     ASSERT_NE(nullptr, tx);
     ASSERT_NE(nullptr, rx);
 
-    auto conserved = [&]() {
+    auto conserved      = [&]() {
         return (tx->tx.used_slots == rx->rx.ret_slots) &&
-               (tx->tx.used_units[UCT_CXI_FC_AM] ==
-                rx->rx.ret_units[UCT_CXI_FC_AM]) &&
-               (tx->tx.used_units[UCT_CXI_FC_TAG] ==
-                rx->rx.ret_units[UCT_CXI_FC_TAG]);
+                    (tx->tx.used_units[UCT_CXI_FC_AM] ==
+                     rx->rx.ret_units[UCT_CXI_FC_AM]) &&
+                    (tx->tx.used_units[UCT_CXI_FC_TAG] ==
+                     rx->rx.ret_units[UCT_CXI_FC_TAG]);
     };
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(timeout_sec);
 
@@ -110,10 +110,11 @@ static inline void cxi_expect_conserved(Entity &from, Entity &to,
     }
 
     EXPECT_EQ(tx->tx.used_slots, rx->rx.ret_slots) << "event slots";
-    EXPECT_EQ(tx->tx.used_units[UCT_CXI_FC_AM],
-              rx->rx.ret_units[UCT_CXI_FC_AM]) << "Active Message space";
+    EXPECT_EQ(tx->tx.used_units[UCT_CXI_FC_AM], rx->rx.ret_units[UCT_CXI_FC_AM])
+            << "Active Message space";
     EXPECT_EQ(tx->tx.used_units[UCT_CXI_FC_TAG],
-              rx->rx.ret_units[UCT_CXI_FC_TAG]) << "tag matching space";
+              rx->rx.ret_units[UCT_CXI_FC_TAG])
+            << "tag matching space";
 }
 
 #endif /* UCT_CXI_DISABLE_FC */
@@ -134,8 +135,14 @@ protected:
         m_entities.push_back(uct_test::create_entity(0)); /* receiver */
     }
 
-    entity &sender()   { return m_entities.at(0); }
-    entity &receiver() { return m_entities.at(1); }
+    entity &sender()
+    {
+        return m_entities.at(0);
+    }
+    entity &receiver()
+    {
+        return m_entities.at(1);
+    }
 
     /** Register a host buffer on @a ent's MD with RMA access. */
     uct_mem_h reg(entity &ent, void *buf, size_t len)
@@ -162,14 +169,13 @@ protected:
      * Pack the rkey for @a memh on @a ent's MD.
      * Returns the packed bytes; caller unpacks with uct_rkey_unpack().
      */
-    std::string pack_rkey(entity &ent, uct_mem_h memh,
-                          void *buf, size_t len)
+    std::string pack_rkey(entity &ent, uct_mem_h memh, void *buf, size_t len)
     {
         std::string rkey_buf(ent.md_attr().rkey_packed_size, '\0');
         uct_md_mkey_pack_params_t p;
         p.field_mask = 0;
-        EXPECT_UCS_OK(uct_md_mkey_pack_v2(ent.md(), memh, buf, len,
-                                           &p, &rkey_buf[0]));
+        EXPECT_UCS_OK(uct_md_mkey_pack_v2(ent.md(), memh, buf, len, &p,
+                                          &rkey_buf[0]));
         return rkey_buf;
     }
 
@@ -179,14 +185,13 @@ protected:
      */
     void flush_ep(entity &ent, uct_ep_h ep)
     {
-        ucs_time_t   deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
         ucs_status_t status;
 
         do {
             uct_iface_progress(ent.iface());
             status = uct_ep_flush(ep, 0, NULL);
-        } while (status == UCS_INPROGRESS &&
-                 ucs_get_time() < deadline);
+        } while (status == UCS_INPROGRESS && ucs_get_time() < deadline);
 
         ASSERT_EQ(UCS_OK, status) << "ep_flush timed out after 5 s";
     }

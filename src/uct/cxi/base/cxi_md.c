@@ -71,6 +71,7 @@ static int uct_cxi_get_svc_id(unsigned dev_id)
     char *env = getenv("SLINGSHOT_SVC_IDS");
     char *dup;
     char *token;
+    char *saveptr;
     int svc_id   = -1;
     unsigned idx = 0;
 
@@ -83,8 +84,9 @@ static int uct_cxi_get_svc_id(unsigned dev_id)
         return -1;
     }
 
-    for (token = strtok(dup, ","); token != NULL;
-         token = strtok(NULL, ","), idx++) {
+    /* Interfaces are opened from several threads: no strtok() global state. */
+    for (token = strtok_r(dup, ",", &saveptr); token != NULL;
+         token = strtok_r(NULL, ",", &saveptr), idx++) {
         if (idx == dev_id) {
             svc_id = atoi(token);
             break;
@@ -102,12 +104,13 @@ static int uct_cxi_get_svc_id(unsigned dev_id)
     return svc_id;
 }
 
-/* First VNI of SLINGSHOT_VNIS, or 0 if absent or unparseable. */
+/* First VNI of SLINGSHOT_VNIS, or 0 if absent or unparsable. */
 static uint16_t uct_cxi_get_vni(void)
 {
     char *env = getenv("SLINGSHOT_VNIS");
     char *dup;
     char *token;
+    char *saveptr;
     uint16_t vni = 0;
 
     if (env == NULL) {
@@ -119,7 +122,7 @@ static uint16_t uct_cxi_get_vni(void)
         return 0;
     }
 
-    token = strtok(dup, ",");
+    token = strtok_r(dup, ",", &saveptr);
     if (token != NULL) {
         vni = (uint16_t)atoi(token);
     }

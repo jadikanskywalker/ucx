@@ -73,7 +73,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
     ret = uct_cxi_iface_tx_cstate(iface, cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_atomic", ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     amo->idc_header.dfa           = ep->dfa_rma[rkey_p->lac];
@@ -82,11 +82,12 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
     ret = cxi_cq_emit_idc_amo(iface->tx.cmdq, amo, fetching);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_atomic", ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_iface_tx_ring(iface);
     uct_cxi_ep_tx_commit(ep, iface);
+    UCT_TL_EP_STAT_ATOMIC(&ep->super);
     return UCS_OK;
 }
 
@@ -142,7 +143,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_atomic_post_common(
     struct c_idc_amo_cmd amo     = {};
 
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     cstate.user_ptr = uct_cxi_ep_short_user_ptr(ep);
@@ -183,12 +184,12 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_atomic_fetch_common(
     uct_cxi_send_desc_t *desc;
 
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     desc = uct_cxi_amo_desc_get(ep, iface, comp, result, result_size);
     if (ucs_unlikely(desc == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     amo.atomic_op   = uct_cxi_amo_op_table[opcode];
@@ -235,12 +236,12 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_atomic_cswap_common(
     uct_cxi_send_desc_t *desc;
 
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     desc = uct_cxi_amo_desc_get(ep, iface, comp, result, result_size);
     if (ucs_unlikely(desc == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     amo.atomic_op   = C_AMO_OP_CSWAP;

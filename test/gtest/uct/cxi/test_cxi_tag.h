@@ -22,52 +22,52 @@
  * tagged message arrives with no matching priority LE posted.
  */
 struct uct_cxi_tag_unexp_msg {
-    uct_tag_t             tag;
-    uint64_t              imm;
-    std::vector<uint8_t>  data;
+    uct_tag_t            tag;
+    uint64_t             imm;
+    std::vector<uint8_t> data;
     /* The receive watched by uct_cxi_tag_unexp_ctx::watch had been told it
      * was consumed when this message was delivered. */
-    bool                  watched_consumed;
+    bool                 watched_consumed;
 };
 
 /** An unexpected rendezvous as rndv_cb is given it. */
 struct uct_cxi_tag_unexp_rndv {
-    uct_tag_t             tag;
-    std::vector<uint8_t>  hdr;
-    uint64_t              remote_addr;
-    size_t                length;
-    bool                  has_rkey;
-    unsigned              flags;
+    uct_tag_t            tag;
+    std::vector<uint8_t> hdr;
+    uint64_t             remote_addr;
+    size_t               length;
+    bool                 has_rkey;
+    unsigned             flags;
 };
 
 struct uct_cxi_tag_unexp_ctx {
-    volatile bool        fired;
-    uct_tag_t             tag;
-    uint64_t              imm;
-    std::vector<uint8_t>  data;
+    volatile bool                                     fired;
+    uct_tag_t                                         tag;
+    uint64_t                                          imm;
+    std::vector<uint8_t>                              data;
     /* Every message delivered so far, in delivery order -- for tests that
      * send several before the receiver progresses. */
-    std::vector<uct_cxi_tag_unexp_msg> all;
+    std::vector<uct_cxi_tag_unexp_msg>                all;
     /* Every unexpected rendezvous (hardware or software request) delivered. */
-    std::vector<uct_cxi_tag_unexp_rndv> rndv_all;
+    std::vector<uct_cxi_tag_unexp_rndv>               rndv_all;
     /* Optional: a receive's consumed flag, recorded with every message, and a
      * hook called with every message delivered (the model of UCP matching it
      * to its own receives). */
-    const volatile bool *watch;
-    std::function<void(const uct_cxi_tag_unexp_msg &)> on_msg;
+    const volatile bool                               *watch;
+    std::function<void(const uct_cxi_tag_unexp_msg&)> on_msg;
 };
 
-static ucs_status_t
-uct_cxi_tag_eager_cb(void *arg, void *data, size_t length, unsigned flags,
-                     uct_tag_t stag, uint64_t imm, void **context)
+static ucs_status_t uct_cxi_tag_eager_cb(void *arg, void *data, size_t length,
+                                         unsigned flags, uct_tag_t stag,
+                                         uint64_t imm, void **context)
 {
-    uct_cxi_tag_unexp_ctx *ctx = static_cast<uct_cxi_tag_unexp_ctx *>(arg);
-    ctx->tag = stag;
-    ctx->imm = imm;
-    ctx->data.assign(static_cast<uint8_t *>(data),
-                     static_cast<uint8_t *>(data) + length);
-    ctx->all.push_back({stag, imm, ctx->data,
-                        (ctx->watch != NULL) && *ctx->watch});
+    uct_cxi_tag_unexp_ctx *ctx = static_cast<uct_cxi_tag_unexp_ctx*>(arg);
+    ctx->tag                   = stag;
+    ctx->imm                   = imm;
+    ctx->data.assign(static_cast<uint8_t*>(data),
+                     static_cast<uint8_t*>(data) + length);
+    ctx->all.push_back(
+            {stag, imm, ctx->data, (ctx->watch != NULL) && *ctx->watch});
     ctx->fired = true;
     if (ctx->on_msg) {
         ctx->on_msg(ctx->all.back());
@@ -78,18 +78,17 @@ uct_cxi_tag_eager_cb(void *arg, void *data, size_t length, unsigned flags,
 static ucs_status_t
 uct_cxi_tag_rndv_cb(void *arg, unsigned flags, uint64_t stag,
                     const void *header, unsigned header_length,
-                    uint64_t remote_addr, size_t length,
-                    const void *rkey_buf)
+                    uint64_t remote_addr, size_t length, const void *rkey_buf)
 {
     /* Fires for a genuinely-unexpected rendezvous arrival (no priority LE
      * posted) -- e.g. test_cxi_tag_rndv.cc's cancel_unmatched, which
      * deliberately never posts a receive, or a software rendezvous request
      * nobody has a receive for. Recorded for the tests that look. */
-    uct_cxi_tag_unexp_ctx *ctx = static_cast<uct_cxi_tag_unexp_ctx *>(arg);
-    const uint8_t         *hdr = static_cast<const uint8_t *>(header);
+    uct_cxi_tag_unexp_ctx *ctx = static_cast<uct_cxi_tag_unexp_ctx*>(arg);
+    const uint8_t *hdr         = static_cast<const uint8_t*>(header);
 
-    ctx->rndv_all.push_back({stag, std::vector<uint8_t>(hdr,
-                                                        hdr + header_length),
+    ctx->rndv_all.push_back({stag,
+                             std::vector<uint8_t>(hdr, hdr + header_length),
                              remote_addr, length, rkey_buf != NULL, flags});
     return UCS_OK;
 }
@@ -101,34 +100,33 @@ uct_cxi_tag_rndv_cb(void *arg, unsigned flags, uint64_t stag,
  * this larger struct.
  */
 struct uct_cxi_tag_recv_ctx {
-    uct_tag_context_t   super;
-    volatile bool        consumed;
-    volatile bool        completed;
-    uct_tag_t             stag;
-    uint64_t              imm;
-    size_t                length;
-    ucs_status_t          status;
+    uct_tag_context_t super;
+    volatile bool     consumed;
+    volatile bool     completed;
+    uct_tag_t         stag;
+    uint64_t          imm;
+    size_t            length;
+    ucs_status_t      status;
     /* Matched by a software rendezvous request (rndv_cb): what it was given. */
-    volatile bool         rndv_matched;
-    uint8_t               rndv_hdr[256];
-    size_t                rndv_hdr_len;
-    ucs_status_t          rndv_status;
+    volatile bool     rndv_matched;
+    uint8_t           rndv_hdr[256];
+    size_t            rndv_hdr_len;
+    ucs_status_t      rndv_status;
 };
 
 static void uct_cxi_tag_consumed_cb(uct_tag_context_t *self)
 {
-    uct_cxi_tag_recv_ctx *ctx = reinterpret_cast<uct_cxi_tag_recv_ctx *>(self);
+    uct_cxi_tag_recv_ctx *ctx = reinterpret_cast<uct_cxi_tag_recv_ctx*>(self);
     EXPECT_FALSE(ctx->completed) << "tag_consumed_cb fired after completed_cb";
     EXPECT_FALSE(ctx->consumed) << "tag_consumed_cb fired twice";
     ctx->consumed = true;
 }
 
 static void uct_cxi_tag_recv_rndv_cb(uct_tag_context_t *self, uct_tag_t stag,
-                                     const void *header,
-                                     unsigned header_length,
+                                     const void *header, unsigned header_length,
                                      ucs_status_t status, unsigned flags)
 {
-    uct_cxi_tag_recv_ctx *ctx = reinterpret_cast<uct_cxi_tag_recv_ctx *>(self);
+    uct_cxi_tag_recv_ctx *ctx = reinterpret_cast<uct_cxi_tag_recv_ctx*>(self);
 
     EXPECT_TRUE(ctx->consumed) << "rndv_cb fired before tag_consumed_cb";
     EXPECT_FALSE(ctx->completed);
@@ -145,16 +143,17 @@ static void uct_cxi_tag_completed_cb(uct_tag_context_t *self, uct_tag_t stag,
                                      uint64_t imm, size_t length,
                                      void *inline_data, ucs_status_t status)
 {
-    uct_cxi_tag_recv_ctx *ctx = reinterpret_cast<uct_cxi_tag_recv_ctx *>(self);
+    uct_cxi_tag_recv_ctx *ctx = reinterpret_cast<uct_cxi_tag_recv_ctx*>(self);
     /* tag_consumed_cb only fires for a genuine match (it exists to tell
      * the caller "don't also match this in software") -- a real cancel
      * (UCS_ERR_CANCELED, no message ever arrived) legitimately never
      * consumes anything, so only require the ordering when this
      * completion actually represents matched data. */
     if (status != UCS_ERR_CANCELED) {
-        EXPECT_TRUE(ctx->consumed) << "completed_cb fired before tag_consumed_cb";
+        EXPECT_TRUE(ctx->consumed)
+                << "completed_cb fired before tag_consumed_cb";
     }
-    EXPECT_EQ(static_cast<void *>(NULL), inline_data)
+    EXPECT_EQ(static_cast<void*>(NULL), inline_data)
             << "a matched priority LE should never carry inline_data -- "
                "data lands directly in the caller's own buffer";
     ctx->stag      = stag;
@@ -173,14 +172,13 @@ static void uct_cxi_tag_completed_cb(uct_tag_context_t *self, uct_tag_t stag,
  */
 struct uct_cxi_rndv_send_ctx {
     uct_completion_t super;
-    volatile bool     fired;
+    volatile bool    fired;
 };
 
 static inline void uct_cxi_rndv_send_comp_cb(uct_completion_t *self)
 {
-    uct_cxi_rndv_send_ctx *ctx =
-            reinterpret_cast<uct_cxi_rndv_send_ctx *>(self);
-    ctx->fired = true;
+    uct_cxi_rndv_send_ctx *ctx = reinterpret_cast<uct_cxi_rndv_send_ctx*>(self);
+    ctx->fired                 = true;
 }
 
 static inline void init_rndv_send_ctx(uct_cxi_rndv_send_ctx &ctx)
@@ -216,12 +214,14 @@ protected:
          * the no-arg create_entity(), which substitutes a dummy eager_cb
          * we can't observe. */
         uct_test::init();
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, uct_cxi_tag_eager_cb, uct_cxi_tag_rndv_cb,
-                &m_unexp, &m_unexp)); /* sender   */
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, uct_cxi_tag_eager_cb, uct_cxi_tag_rndv_cb,
-                &m_unexp, &m_unexp)); /* receiver */
+        m_entities.push_back(
+                uct_test::create_entity(0, NULL, uct_cxi_tag_eager_cb,
+                                        uct_cxi_tag_rndv_cb, &m_unexp,
+                                        &m_unexp)); /* sender   */
+        m_entities.push_back(
+                uct_test::create_entity(0, NULL, uct_cxi_tag_eager_cb,
+                                        uct_cxi_tag_rndv_cb, &m_unexp,
+                                        &m_unexp)); /* receiver */
 
         check_caps_skip(UCT_IFACE_FLAG_TAG_EAGER_SHORT |
                         UCT_IFACE_FLAG_TAG_EAGER_BCOPY |

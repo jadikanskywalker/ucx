@@ -356,6 +356,49 @@ err_destroy_pte:
     return UCS_ERR_IO_ERROR;
 }
 
+/* Close the RMA PTEs, last opened first; those not opened are NULL. */
+static void uct_cxi_iface_close_rma_ptes(uct_cxi_iface_t *self)
+{
+    uint8_t lac;
+    int ret;
+
+    for (lac = UCT_CXI_MAX_LACS; lac-- > 0;) {
+        if (self->rma.pte_map[lac] != NULL) {
+            ret = cxil_unmap_pte(self->rma.pte_map[lac]);
+            if (ret != 0) {
+                ucs_warn("cxi cxil_unmap_pte lac %u failed: %s", (unsigned)lac,
+                         strerror(-ret));
+            }
+        }
+        if (self->rma.pte[lac] != NULL) {
+            ret = cxil_destroy_pte(self->rma.pte[lac]);
+            if (ret != 0) {
+                ucs_warn("cxi cxil_destroy_pte lac %u failed: %s",
+                         (unsigned)lac, strerror(-ret));
+            }
+        }
+    }
+}
+
+/* Close the AM PTE, if it was opened. */
+static void uct_cxi_iface_close_am_pte(uct_cxi_iface_t *self)
+{
+    int ret;
+
+    if (self->am.pte_map != NULL) {
+        ret = cxil_unmap_pte(self->am.pte_map);
+        if (ret != 0) {
+            ucs_warn("cxi cxil_unmap_pte AM failed: %s", strerror(-ret));
+        }
+    }
+    if (self->am.pte != NULL) {
+        ret = cxil_destroy_pte(self->am.pte);
+        if (ret != 0) {
+            ucs_warn("cxi cxil_destroy_pte AM failed: %s", strerror(-ret));
+        }
+    }
+}
+
 /*
  * Slow path of uct_cxi_iface_tgt_post(): the first emit failed with \a ret.
  * Wait for room in the target command queue (up to a timeout) and submit
@@ -570,8 +613,7 @@ static uct_iface_ops_t uct_cxi_iface_ops = {
     .ep_get_bcopy          = uct_cxi_ep_get_bcopy,
     .ep_get_zcopy          = uct_cxi_ep_get_zcopy,
     .ep_am_short           = uct_cxi_ep_am_short,
-    .ep_am_short_iov       = (uct_ep_am_short_iov_func_t)
-            ucs_empty_function_return_unsupported,
+    .ep_am_short_iov       = uct_base_ep_am_short_iov,
     .ep_am_bcopy           = uct_cxi_ep_am_bcopy,
     .ep_am_zcopy           = uct_cxi_ep_am_zcopy,
     .ep_atomic_cswap64     = uct_cxi_ep_atomic_cswap64,
@@ -635,6 +677,7 @@ typedef struct {
     double recv;
 } uct_cxi_op_perf_t;
 
+/* clang-format off */
 static const uct_cxi_op_perf_t uct_cxi_op_perf[UCT_EP_OP_LAST] = {
     [UCT_EP_OP_AM_SHORT]     = {220e-9, 0,     220e-9},
     [UCT_EP_OP_AM_BCOPY]     = {245e-9, 0,     245e-9},
@@ -656,6 +699,7 @@ static const uct_cxi_op_perf_t uct_cxi_op_perf[UCT_EP_OP_LAST] = {
     [UCT_EP_OP_ATOMIC_POST]  = {150e-9, 80e-9, 0},
     [UCT_EP_OP_ATOMIC_FETCH] = {150e-9, 80e-9, 0}
 };
+/* clang-format on */
 
 static ucs_status_t
 uct_cxi_iface_estimate_perf(uct_iface_h tl_iface, uct_perf_attr_t *perf_attr)
@@ -696,8 +740,7 @@ static uct_iface_internal_ops_t uct_cxi_iface_internal_ops = {
     .ep_connect_to_ep_v2   = (uct_ep_connect_to_ep_v2_func_t)
             ucs_empty_function_return_unsupported,
     .iface_is_reachable_v2 = uct_cxi_iface_is_reachable_v2,
-    .ep_is_connected       = (uct_ep_is_connected_func_t)
-            ucs_empty_function_return_zero_int,
+    .ep_is_connected       = uct_cxi_ep_is_connected,
     .ep_get_device_ep      = (uct_ep_get_device_ep_func_t)
             ucs_empty_function_return_unsupported,
     .ep_put_sgl_zcopy      = (uct_ep_put_sgl_zcopy_func_t)
@@ -956,6 +999,7 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
     uint32_t slot_window                         = 0;
     uint32_t unit_window[UCT_CXI_FC_NUM_CLASSES] = {};
     unsigned active_senders;
+    uint8_t lac;
 
     UCT_CHECK_PARAM(params->field_mask & UCT_IFACE_PARAM_FIELD_OPEN_MODE,
                     "UCT_IFACE_PARAM_FIELD_OPEN_MODE is not defined");
@@ -1108,13 +1152,10 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
                                   cxi_md->device.nid);
 
     /* Open all RMA PTEs up front (see the file comment). */
-    {
-        uint8_t lac;
-        for (lac = 0; lac < UCT_CXI_MAX_LACS; lac++) {
-            status = uct_cxi_iface_open_rma_pte(self, lni, lac);
-            if (status != UCS_OK) {
-                goto err_rma_ptes;
-            }
+    for (lac = 0; lac < UCT_CXI_MAX_LACS; lac++) {
+        status = uct_cxi_iface_open_rma_pte(self, lni, lac);
+        if (status != UCS_OK) {
+            goto err_rma_ptes;
         }
     }
 
@@ -1122,8 +1163,9 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
      * max_elems = op_max_bufs: exhaustion returns UCS_ERR_NO_RESOURCE before
      * ops exceed the EQ depth.
      */
-    self->tx.outstanding = 0;
-    self->tx.ctrl_used   = 0;
+    self->tx.outstanding  = 0;
+    self->tx.ctrl_used    = 0;
+    self->tx.ep_drain_sec = UCT_CXI_EP_DRAIN_TIMEOUT_SEC;
 #ifndef UCT_CXI_DISABLE_FC
     self->tx.credit_block = 0;
 #endif
@@ -1285,21 +1327,13 @@ err_rdzv_pte:
 err_tag_pte:
     uct_cxi_iface_close_tag_pte(self);
 err_am_pte:
-    if (self->am.pte_map != NULL) {
-        cxil_unmap_pte(self->am.pte_map);
-        self->am.pte_map = NULL;
-    }
-    if (self->am.pte != NULL) {
-        cxil_destroy_pte(self->am.pte);
-        self->am.pte = NULL;
-    }
+    uct_cxi_iface_close_am_pte(self);
 err_am_rx_bufs:
     if (self->am.rx_base != NULL) {
         uct_cxi_do_unmap(&self->am.rx_mh);
         ucs_free(self->am.rx_base);
         self->am.rx_base = NULL;
     }
-err_unmap_get_short:
     uct_cxi_do_unmap(&self->tx.get_short_mh);
 err_free_get_short_buf:
     ucs_free(self->tx.get_short_buf);
@@ -1307,18 +1341,8 @@ err_cleanup_desc_pool:
     ucs_mpool_cleanup(&self->tx.desc_pool, 1);
 err_cleanup_op_pool:
     ucs_mpool_cleanup(&self->tx.op_pool, 1);
-err_rma_ptes : {
-    uint8_t lac;
-    for (lac = UCT_CXI_MAX_LACS; lac-- > 0;) {
-        if (self->rma.pte_map[lac] != NULL) {
-            cxil_unmap_pte(self->rma.pte_map[lac]);
-        }
-        if (self->rma.pte[lac] != NULL) {
-            cxil_destroy_pte(self->rma.pte[lac]);
-        }
-    }
-}
-err_destroy_domain:
+err_rma_ptes:
+    uct_cxi_iface_close_rma_ptes(self);
     cxil_destroy_domain(self->domain);
 err_destroy_tg_cmdq:
     cxil_destroy_cmdq(self->tgt.cmdq);
@@ -1334,10 +1358,16 @@ err:
     return status;
 }
 
+/* Free a destroyed ep whose sends were still in flight at close. */
+static void uct_cxi_zombie_ep_release(uint64_t zombie)
+{
+    uct_cxi_ep_flush_discard((uct_cxi_ep_t*)(uintptr_t)zombie);
+    ucs_free((void*)(uintptr_t)zombie);
+}
+
 static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
 {
     int ret;
-    uint8_t lac;
 
     uct_base_iface_progress_disable(&self->super.super,
                                     UCT_PROGRESS_SEND | UCT_PROGRESS_RECV);
@@ -1350,16 +1380,17 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
     /* Destroyed eps with sends in flight are freed by their last completion,
      * which will never be processed now: free them here. */
     if (kh_size(&self->tx.zombie_eps) > 0) {
-        uint64_t zombie;
+        khiter_t iter;
 
         ucs_debug("cxi iface %p closing while %u destroyed endpoint(s) still "
                   "have sends in flight",
                   self, (unsigned)kh_size(&self->tx.zombie_eps));
-        kh_foreach_key(&self->tx.zombie_eps, zombie, {
-            uct_cxi_ep_flush_discard((uct_cxi_ep_t*)(uintptr_t)zombie);
-            ucs_free((void*)(uintptr_t)zombie);
-        })
-            ;
+        for (iter = kh_begin(&self->tx.zombie_eps);
+             iter != kh_end(&self->tx.zombie_eps); ++iter) {
+            if (kh_exist(&self->tx.zombie_eps, iter)) {
+                uct_cxi_zombie_ep_release(kh_key(&self->tx.zombie_eps, iter));
+            }
+        }
     }
     kh_destroy_inplace(uct_cxi_zombie_ep_hash, &self->tx.zombie_eps);
 
@@ -1375,18 +1406,7 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
     uct_cxi_iface_close_tag_pte(self);
 
     /* Close AM PTE and rx_buf in reverse allocation order. */
-    if (self->am.pte_map != NULL) {
-        ret = cxil_unmap_pte(self->am.pte_map);
-        if (ret != 0) {
-            ucs_warn("cxi cxil_unmap_pte AM failed: %s", strerror(-ret));
-        }
-    }
-    if (self->am.pte != NULL) {
-        ret = cxil_destroy_pte(self->am.pte);
-        if (ret != 0) {
-            ucs_warn("cxi cxil_destroy_pte AM failed: %s", strerror(-ret));
-        }
-    }
+    uct_cxi_iface_close_am_pte(self);
     uct_cxi_do_unmap(&self->am.rx_mh);
     ucs_free(self->am.rx_base);
 
@@ -1396,23 +1416,7 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
     ucs_mpool_cleanup(&self->tx.desc_pool, 1);
     ucs_mpool_cleanup(&self->tx.op_pool, 1);
 
-    /* Close RMA PTEs in reverse order. */
-    for (lac = UCT_CXI_MAX_LACS; lac-- > 0;) {
-        if (self->rma.pte_map[lac] != NULL) {
-            ret = cxil_unmap_pte(self->rma.pte_map[lac]);
-            if (ret != 0) {
-                ucs_warn("cxi cxil_unmap_pte lac %u failed: %s", (unsigned)lac,
-                         strerror(-ret));
-            }
-        }
-        if (self->rma.pte[lac] != NULL) {
-            ret = cxil_destroy_pte(self->rma.pte[lac]);
-            if (ret != 0) {
-                ucs_warn("cxi cxil_destroy_pte lac %u failed: %s",
-                         (unsigned)lac, strerror(-ret));
-            }
-        }
-    }
+    uct_cxi_iface_close_rma_ptes(self);
 
     ret = cxil_destroy_domain(self->domain);
     if (ret != 0) {
@@ -1489,10 +1493,11 @@ uct_cxi_iface_query(uct_iface_h tl_iface, uct_iface_attr_t *iface_attr)
     iface_attr->cap.get.opt_zcopy_align = sizeof(uint64_t);
     iface_attr->cap.get.align_mtu       = 8;
 
-    iface_attr->cap.am.max_short = C_MAX_IDC_PAYLOAD_UNR - sizeof(uint64_t);
-    iface_attr->cap.am.max_bcopy = iface->tx.max_bcopy;
-    iface_attr->cap.am.max_hdr   = sizeof(uint64_t);
-    iface_attr->cap.am.max_zcopy = iface->am.max_zcopy;
+    /* Total, header included: the payload of am_short is up to 8 B less. */
+    iface_attr->cap.am.max_short       = C_MAX_IDC_PAYLOAD_UNR;
+    iface_attr->cap.am.max_bcopy       = iface->tx.max_bcopy;
+    iface_attr->cap.am.max_hdr         = sizeof(uint64_t);
+    iface_attr->cap.am.max_zcopy       = iface->am.max_zcopy;
     iface_attr->cap.am.opt_zcopy_align = sizeof(uint64_t);
     iface_attr->cap.am.align_mtu       = 1;
     iface_attr->cap.am.max_iov         = 1;
@@ -1724,13 +1729,13 @@ uct_cxi_iface_am_put_failed(uct_cxi_iface_t *iface, const union c_event *event)
 }
 
 /*
- * Account one completed send against its ep; \a slots, \a cls and \a units are
- * its flow-control charge (0 slots: uncharged).
+ * Settle the flow-control charge of a completed send; \a slots, \a cls and
+ * \a units are the charge (0 slots: uncharged).
  */
 static UCS_F_ALWAYS_INLINE void
-uct_cxi_iface_ep_tx_done(uct_cxi_iface_t *iface, const union c_event *event,
-                         uct_cxi_ep_t *ep, ucs_status_t status, unsigned cls,
-                         unsigned slots, unsigned units)
+uct_cxi_iface_ep_tx_credits(uct_cxi_iface_t *iface, const union c_event *event,
+                            uct_cxi_ep_t *ep, ucs_status_t status, unsigned cls,
+                            unsigned slots, unsigned units)
 {
     if (ucs_unlikely(status != UCS_OK)) {
         uct_cxi_iface_tx_error(iface, event, ep);
@@ -1753,6 +1758,17 @@ uct_cxi_iface_ep_tx_done(uct_cxi_iface_t *iface, const union c_event *event,
         uct_cxi_fc_reclaim(iface, ep->peer, cls, slots, units);
     }
 #endif
+}
+
+/*
+ * Retire a completed send from its ep, and complete the flushes waiting for it.
+ * Runs after the send's own completion, so that a flush never completes before
+ * the sends it covers.
+ */
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_iface_ep_tx_retire(uct_cxi_iface_t *iface, const union c_event *event,
+                           uct_cxi_ep_t *ep, ucs_status_t status)
+{
     ep->outstanding--;
     iface->tx.outstanding--;
     if (ucs_unlikely(!ucs_queue_is_empty(&ep->flush_q))) {
@@ -1892,6 +1908,7 @@ uct_cxi_iface_handle_tx_event(uct_cxi_iface_t *iface,
         uct_cxi_ep_t *ep = (uct_cxi_ep_t*)(uintptr_t)(
                 user_ptr & UCT_CXI_USER_PTR_PTR_MASK &
                 ~(UCT_CXI_USER_PTR_SHORT | UCT_CXI_USER_PTR_TAG));
+        ucs_status_t status;
         unsigned cls;
         unsigned slots;
 
@@ -1906,21 +1923,20 @@ uct_cxi_iface_handle_tx_event(uct_cxi_iface_t *iface,
             slots = 0;
         }
 
-        uct_cxi_iface_ep_tx_done(iface, event, ep,
-                                 uct_cxi_rc_to_status(cxi_event_rc(event)), cls,
-                                 slots,
-                                 (unsigned)((user_ptr >>
-                                             UCT_CXI_USER_PTR_UNITS_SHIFT) &
-                                            UCT_CXI_USER_PTR_UNITS_MASK));
+        status = uct_cxi_rc_to_status(cxi_event_rc(event));
+        uct_cxi_iface_ep_tx_credits(iface, event, ep, status, cls, slots,
+                                    (unsigned)((user_ptr >>
+                                                UCT_CXI_USER_PTR_UNITS_SHIFT) &
+                                               UCT_CXI_USER_PTR_UNITS_MASK));
+        uct_cxi_iface_ep_tx_retire(iface, event, ep, status);
         uct_cxi_iface_ep_release(iface, ep);
 #ifndef UCT_CXI_DISABLE_FC
     } else if (user_ptr & UCT_CXI_USER_PTR_CTRL) {
         /* A control message, tracked by its request. */
-        uct_cxi_iface_ctrl_tx_done(
-                iface,
-                (uct_cxi_ctrl_req_t*)(uintptr_t)(user_ptr &
-                                                 ~UCT_CXI_USER_PTR_CTRL),
-                event);
+        uct_cxi_iface_ctrl_tx_done(iface,
+                                   (uct_cxi_ctrl_req_t*)(uintptr_t)(
+                                           user_ptr & ~UCT_CXI_USER_PTR_CTRL),
+                                   event);
 #endif
     } else {
         uct_cxi_send_op_t *op = (uct_cxi_send_op_t*)(uintptr_t)user_ptr;
@@ -1936,8 +1952,8 @@ uct_cxi_iface_handle_tx_event(uct_cxi_iface_t *iface,
         {
             unsigned slots = uct_cxi_op_fc_take(op, &cls, &units);
 
-            uct_cxi_iface_ep_tx_done(iface, event, ep, status, cls, slots,
-                                     units);
+            uct_cxi_iface_ep_tx_credits(iface, event, ep, status, cls, slots,
+                                        units);
         }
 
         if (op->handler != NULL) {
@@ -1948,6 +1964,7 @@ uct_cxi_iface_handle_tx_event(uct_cxi_iface_t *iface,
             }
             ucs_mpool_put(op); /* zcopy / short */
         }
+        uct_cxi_iface_ep_tx_retire(iface, event, ep, status);
         uct_cxi_iface_ep_release(iface, ep);
     }
 }
@@ -1989,14 +2006,18 @@ uct_cxi_iface_rx_am(uct_cxi_iface_t *iface, const union c_event *event)
             uct_cxi_iface_handle_rndv_hdr_announce(iface, event, data, len);
         } else {
             if (event->tgt_long.match_bits & UCT_CXI_AM_HDR_FLAG) {
-                uint64_t hdr = event->tgt_long.header_data;
+                uint64_t hdr     = event->tgt_long.header_data;
+                unsigned hdr_len = (unsigned)event->tgt_long.remote_offset;
 
-                memcpy((uint8_t*)data - sizeof(uint64_t), &hdr,
-                       sizeof(uint64_t));
-                data = (uint8_t*)data - sizeof(uint64_t);
-                len += sizeof(uint64_t);
+                ucs_assert(hdr_len <= sizeof(hdr));
+                data = (uint8_t*)data - hdr_len;
+                memcpy(data, &hdr, hdr_len);
+                len += hdr_len;
             }
 
+            uct_iface_trace_am(&iface->super, UCT_AM_TRACE_TYPE_RECV,
+                               (uint8_t)(event->tgt_long.match_bits & 0x1f),
+                               data, len, "RX: AM");
             uct_iface_invoke_am(&iface->super,
                                 (uint8_t)(event->tgt_long.match_bits & 0x1f),
                                 data, len, 0);
@@ -2206,8 +2227,7 @@ uct_cxi_iface_poll_rx(uct_cxi_iface_t *iface)
         if (eq->grow.enabled && !eq->grow.resizing) {
             struct c_eq_status eq_status;
 
-            if (cxi_eq_get_status(eq->evtq, &eq_status) &&
-                eq_status.thld_sts &&
+            if (cxi_eq_get_status(eq->evtq, &eq_status) && eq_status.thld_sts &&
                 (cxi_eq_status_fill_level(eq->evtq, &eq_status) >=
                  eq->grow.thresh_pct)) {
                 uct_cxi_iface_eq_grow_start(iface, eq);
@@ -2290,6 +2310,16 @@ uct_cxi_iface_poll_ctrl(uct_cxi_iface_t *iface)
     return n;
 }
 #endif
+
+void uct_cxi_iface_ep_drain(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep,
+                            double timeout_sec)
+{
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(timeout_sec);
+
+    while ((ep->outstanding > 0) && (ucs_get_time() < deadline)) {
+        uct_cxi_iface_poll_tx(iface);
+    }
+}
 
 static unsigned uct_cxi_iface_progress(uct_iface_h tl_iface)
 {
@@ -2382,9 +2412,34 @@ int uct_cxi_iface_is_reachable(uct_iface_h tl_iface,
 int uct_cxi_iface_is_reachable_v2(const uct_iface_h tl_iface,
                                   const uct_iface_is_reachable_params_t *params)
 {
-    return uct_iface_is_reachable_params_valid(
-                   params, UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR) &&
-           uct_iface_scope_is_reachable(tl_iface, params);
+    uct_cxi_iface_t *iface = ucs_derived_of(tl_iface, uct_cxi_iface_t);
+    const uct_cxi_device_addr_t *dev_addr;
+    const uct_cxi_iface_addr_t *iface_addr;
+
+    if (!uct_iface_is_reachable_params_valid(
+                params, UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR) ||
+        !uct_iface_scope_is_reachable(tl_iface, params)) {
+        return 0;
+    }
+
+    /* Any NID in the DFA's range is on the fabric; a corrupted one is not. */
+    dev_addr = (const uct_cxi_device_addr_t*)params->device_addr;
+    if (dev_addr->nid > UCT_CXI_NID_MAX) {
+        uct_iface_fill_info_str_buf(params, "invalid CXI NID 0x%x",
+                                    dev_addr->nid);
+        return 0;
+    }
+
+    if (params->field_mask & UCT_IFACE_IS_REACHABLE_FIELD_IFACE_ADDR) {
+        iface_addr = (const uct_cxi_iface_addr_t*)params->iface_addr;
+        if (iface_addr->pid >= (1u << uct_cxi_iface_md(iface)->pid_bits)) {
+            uct_iface_fill_info_str_buf(params, "invalid CXI PID %u",
+                                        iface_addr->pid);
+            return 0;
+        }
+    }
+
+    return 1;
 }
 
 UCT_TL_DEFINE_ENTRY(&uct_cxi_component, cxi, uct_cxi_query_devices,

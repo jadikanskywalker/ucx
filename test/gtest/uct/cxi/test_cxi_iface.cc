@@ -16,7 +16,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include <uct/api/uct.h>
@@ -77,21 +77,20 @@ protected:
  * constant), and address-length fields are checked against the values
  * hard-coded in uct_cxi_iface_query.
  */
-UCS_TEST_P(test_cxi_iface, iface_query)
-{
+UCS_TEST_P(test_cxi_iface, iface_query) {
     const uct_iface_attr_t &attr = get_entity().iface_attr();
 
     /* Address lengths must match the packed struct sizes. */
     EXPECT_EQ(sizeof(uct_cxi_device_addr_t), attr.device_addr_len);
-    EXPECT_EQ(sizeof(uct_cxi_iface_addr_t),  attr.iface_addr_len);
-    EXPECT_EQ(0u,                             attr.ep_addr_len);
+    EXPECT_EQ(sizeof(uct_cxi_iface_addr_t), attr.iface_addr_len);
+    EXPECT_EQ(0u, attr.ep_addr_len);
 
     /*
      * Bandwidth: 200 Gb/s dedicated, zero shared.
      * Each Slingshot NIC belongs to one process — bandwidth is not divided.
      */
     EXPECT_DOUBLE_EQ(25000.0 * UCS_MBYTE, attr.bandwidth.dedicated);
-    EXPECT_DOUBLE_EQ(0.0,                 attr.bandwidth.shared);
+    EXPECT_DOUBLE_EQ(0.0, attr.bandwidth.shared);
 
     /* Latency constant: 1500 ns. */
     EXPECT_DOUBLE_EQ(1500e-9, attr.latency.c);
@@ -101,8 +100,8 @@ UCS_TEST_P(test_cxi_iface, iface_query)
             << "cxi iface must advertise UCT_IFACE_FLAG_PUT_ZCOPY";
     EXPECT_TRUE(attr.cap.flags & UCT_IFACE_FLAG_PENDING)
             << "cxi iface must advertise UCT_IFACE_FLAG_PENDING";
-    EXPECT_EQ(1u,        attr.cap.put.max_iov);
-    EXPECT_EQ(0u,        attr.cap.put.min_zcopy);
+    EXPECT_EQ(1u, attr.cap.put.max_iov);
+    EXPECT_EQ(0u, attr.cap.put.min_zcopy);
 }
 
 /**
@@ -112,16 +111,16 @@ UCS_TEST_P(test_cxi_iface, iface_query)
  * A valid Slingshot NID is never 0; it must also match the value stored in
  * the MD so that EPs can verify connectivity at connect time.
  */
-UCS_TEST_P(test_cxi_iface, get_device_address)
-{
+UCS_TEST_P(test_cxi_iface, get_device_address) {
     std::string dev_buf(sizeof(uct_cxi_device_addr_t), '\0');
     uct_iface_h iface = get_entity().iface();
 
-    ASSERT_UCS_OK(uct_iface_get_device_address(
-                          iface, (uct_device_addr_t *)&dev_buf[0]));
+    ASSERT_UCS_OK(
+            uct_iface_get_device_address(iface,
+                                         (uct_device_addr_t*)&dev_buf[0]));
 
     const uct_cxi_device_addr_t *dev_addr =
-            reinterpret_cast<const uct_cxi_device_addr_t *>(dev_buf.data());
+            reinterpret_cast<const uct_cxi_device_addr_t*>(dev_buf.data());
 
     /* NID 0 is not a valid Slingshot fabric address. */
     EXPECT_NE(0u, dev_addr->nid);
@@ -141,16 +140,15 @@ UCS_TEST_P(test_cxi_iface, get_device_address)
  * for AM) are protocol constants added by the initiator when building the
  * DFA, so they are not exchanged in the iface address.
  */
-UCS_TEST_P(test_cxi_iface, get_address)
-{
+UCS_TEST_P(test_cxi_iface, get_address) {
     std::string iface_buf(sizeof(uct_cxi_iface_addr_t), '\0');
     uct_iface_h iface = get_entity().iface();
 
-    ASSERT_UCS_OK(uct_iface_get_address(
-                          iface, (uct_iface_addr_t *)&iface_buf[0]));
+    ASSERT_UCS_OK(
+            uct_iface_get_address(iface, (uct_iface_addr_t*)&iface_buf[0]));
 
     const uct_cxi_iface_addr_t *addr =
-            reinterpret_cast<const uct_cxi_iface_addr_t *>(iface_buf.data());
+            reinterpret_cast<const uct_cxi_iface_addr_t*>(iface_buf.data());
 
     /* CXI PIDs are 9-bit values in the range 0–510. */
     EXPECT_LE(addr->pid, 510u);
@@ -160,8 +158,7 @@ UCS_TEST_P(test_cxi_iface, get_address)
 
 /** By default commands are written to the low-latency region when the NIC is
  *  idle, and consumed events are acked in batches of 32. */
-UCS_TEST_P(test_cxi_iface, tx_ring_and_ack_defaults)
-{
+UCS_TEST_P(test_cxi_iface, tx_ring_and_ack_defaults) {
     uct_cxi_iface_t *iface = ucs_derived_of(get_entity().iface(),
                                             uct_cxi_iface_t);
 
@@ -176,15 +173,14 @@ UCS_TEST_P(test_cxi_iface, tx_ring_and_ack_defaults)
  * latency is the interface's for every operation, and an unspecified operation
  * gets the interface-wide values.
  */
-UCS_TEST_P(test_cxi_iface, estimate_perf_per_operation)
-{
+UCS_TEST_P(test_cxi_iface, estimate_perf_per_operation) {
     const uint64_t mask = UCT_PERF_ATTR_FIELD_OPERATION |
                           UCT_PERF_ATTR_FIELD_SEND_PRE_OVERHEAD |
                           UCT_PERF_ATTR_FIELD_SEND_POST_OVERHEAD |
                           UCT_PERF_ATTR_FIELD_RECV_OVERHEAD |
                           UCT_PERF_ATTR_FIELD_BANDWIDTH |
                           UCT_PERF_ATTR_FIELD_LATENCY;
-    uct_iface_h iface = get_entity().iface();
+    uct_iface_h iface   = get_entity().iface();
     uct_perf_attr_t base, attr;
 
     /* No operation: the interface-wide values (80 ns, 1.5 us, 25 GB/s) */
@@ -196,16 +192,15 @@ UCS_TEST_P(test_cxi_iface, estimate_perf_per_operation)
 
     for (int i = 0; i < UCT_EP_OP_LAST; ++i) {
         uct_ep_operation_t op = static_cast<uct_ep_operation_t>(i);
-        int two_sided = (op == UCT_EP_OP_AM_SHORT)    ||
-                        (op == UCT_EP_OP_AM_BCOPY)    ||
-                        (op == UCT_EP_OP_AM_ZCOPY)    ||
-                        (op == UCT_EP_OP_EAGER_SHORT) ||
-                        (op == UCT_EP_OP_EAGER_BCOPY) ||
-                        (op == UCT_EP_OP_EAGER_ZCOPY) ||
-                        (op == UCT_EP_OP_RNDV_ZCOPY);
-        int zcopy     = uct_ep_op_is_zcopy(op)      ||
-                        (op == UCT_EP_OP_RNDV_ZCOPY) ||
-                        (op == UCT_EP_OP_ATOMIC_POST);
+        int two_sided         = (op == UCT_EP_OP_AM_SHORT) ||
+                                (op == UCT_EP_OP_AM_BCOPY) ||
+                                (op == UCT_EP_OP_AM_ZCOPY) ||
+                                (op == UCT_EP_OP_EAGER_SHORT) ||
+                                (op == UCT_EP_OP_EAGER_BCOPY) ||
+                                (op == UCT_EP_OP_EAGER_ZCOPY) ||
+                                (op == UCT_EP_OP_RNDV_ZCOPY);
+        int zcopy = uct_ep_op_is_zcopy(op) || (op == UCT_EP_OP_RNDV_ZCOPY) ||
+                    (op == UCT_EP_OP_ATOMIC_POST);
 
         memset(&attr, 0, sizeof(attr));
         attr.field_mask = mask;
@@ -229,48 +224,47 @@ UCS_TEST_P(test_cxi_iface, estimate_perf_per_operation)
  * Event-driven progress is unsupported: the queues have no wait object, which
  * would make the NIC raise an interrupt per event.
  */
-UCS_TEST_P(test_cxi_iface, event_fd_get_unsupported)
-{
-    int         fd    = -1;
+UCS_TEST_P(test_cxi_iface, event_fd_get_unsupported) {
+    int fd            = -1;
     uct_iface_h iface = get_entity().iface();
 
     EXPECT_EQ(UCS_ERR_UNSUPPORTED, uct_iface_event_fd_get(iface, &fd));
 }
 
 /**
- * Verify that this iface considers itself reachable via uct_iface_is_reachable_v2.
+ * Verify that this iface considers itself reachable via
+ * uct_iface_is_reachable_v2.
  *
  * Obtains the iface's own device_addr and iface_addr, then calls
  * uct_iface_is_reachable_v2 with those addresses.  On a Slingshot fabric
  * all endpoints within the same VNI are network-reachable, so
  * self-reachability is the minimal sanity check for this function.
  */
-UCS_TEST_P(test_cxi_iface, is_reachable_v2)
-{
-    const uct_iface_attr_t &attr  = get_entity().iface_attr();
-    uct_iface_h             iface = get_entity().iface();
+UCS_TEST_P(test_cxi_iface, is_reachable_v2) {
+    const uct_iface_attr_t &attr = get_entity().iface_attr();
+    uct_iface_h iface            = get_entity().iface();
 
     std::string dev_buf(attr.device_addr_len, '\0');
     std::string iface_buf(attr.iface_addr_len, '\0');
 
-    ASSERT_UCS_OK(uct_iface_get_device_address(
-                          iface, (uct_device_addr_t *)&dev_buf[0]));
-    ASSERT_UCS_OK(uct_iface_get_address(
-                          iface, (uct_iface_addr_t *)&iface_buf[0]));
+    ASSERT_UCS_OK(
+            uct_iface_get_device_address(iface,
+                                         (uct_device_addr_t*)&dev_buf[0]));
+    ASSERT_UCS_OK(
+            uct_iface_get_address(iface, (uct_iface_addr_t*)&iface_buf[0]));
 
     char info_str[256] = "";
 
     uct_iface_is_reachable_params_t params;
-    params.field_mask =
-            UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR        |
-            UCT_IFACE_IS_REACHABLE_FIELD_IFACE_ADDR         |
-            UCT_IFACE_IS_REACHABLE_FIELD_INFO_STRING        |
-            UCT_IFACE_IS_REACHABLE_FIELD_INFO_STRING_LENGTH |
-            UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR_LENGTH |
-            UCT_IFACE_IS_REACHABLE_FIELD_IFACE_ADDR_LENGTH;
-    params.device_addr        = (uct_device_addr_t *)&dev_buf[0];
+    params.field_mask         = UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR |
+                                UCT_IFACE_IS_REACHABLE_FIELD_IFACE_ADDR |
+                                UCT_IFACE_IS_REACHABLE_FIELD_INFO_STRING |
+                                UCT_IFACE_IS_REACHABLE_FIELD_INFO_STRING_LENGTH |
+                                UCT_IFACE_IS_REACHABLE_FIELD_DEVICE_ADDR_LENGTH |
+                                UCT_IFACE_IS_REACHABLE_FIELD_IFACE_ADDR_LENGTH;
+    params.device_addr        = (uct_device_addr_t*)&dev_buf[0];
     params.device_addr_length = attr.device_addr_len;
-    params.iface_addr         = (uct_iface_addr_t *)&iface_buf[0];
+    params.iface_addr         = (uct_iface_addr_t*)&iface_buf[0];
     params.iface_addr_length  = attr.iface_addr_len;
     params.info_string        = info_str;
     params.info_string_length = sizeof(info_str);
@@ -287,8 +281,7 @@ UCS_TEST_P(test_cxi_iface, is_reachable_v2)
  * is processed, so the TX depth (minus the few slots kept for get_short and
  * error events) is also the cap on sends in flight.
  */
-UCS_TEST_P(test_cxi_iface, eq_split_layout)
-{
+UCS_TEST_P(test_cxi_iface, eq_split_layout) {
     uct_cxi_iface_t *iface = ucs_derived_of(get_entity().iface(),
                                             uct_cxi_iface_t);
 
@@ -322,13 +315,13 @@ UCS_TEST_P(test_cxi_iface, eq_split_layout)
 }
 
 
-
 /* -------------------------------------------------------------------------
  * AM ring and RX EQ sizing
  * -------------------------------------------------------------------------
  */
 
-/** A fixture whose configuration is set by configure(), before the iface opens. */
+/** A fixture whose configuration is set by configure(), before the iface
+ * opens. */
 class test_cxi_iface_sized : public test_cxi_iface {
 protected:
     virtual void configure()
@@ -346,48 +339,51 @@ protected:
         return ucs_derived_of(get_entity().iface(), uct_cxi_iface_t);
     }
 
-/**
- * By default the ring and the RX EQ are sized for 8 peers at their full
- * window (512 messages, 1 MiB), and the advertised AM and eager tag sizes are
- * 24 KiB -- whether flow control is on or not, so that the two are compared
- * with the same buffers (see test_cxi_iface_no_fc).
- */
-void check_default_sizes()
-{
-    uct_cxi_iface_t *iface = cxi_iface();
+    /**
+     * By default the ring and the RX EQ are sized for 8 peers at their full
+     * window (512 messages, 1 MiB), and the advertised AM and eager tag sizes
+     * are 24 KiB -- whether flow control is on or not, so that the two are
+     * compared with the same buffers (see test_cxi_iface_no_fc).
+     */
+    void check_default_sizes()
+    {
+        uct_cxi_iface_t *iface = cxi_iface();
 
-    EXPECT_EQ(24576u, iface->am.max_zcopy);
-    EXPECT_EQ(24576u, iface->am.max_msg);
-    EXPECT_EQ(24576u, get_entity().iface_attr().cap.am.max_zcopy);
+        EXPECT_EQ(24576u, iface->am.max_zcopy);
+        EXPECT_EQ(24576u, iface->am.max_msg);
+        EXPECT_EQ(24576u, get_entity().iface_attr().cap.am.max_zcopy);
 
-    /* 8 x 1 MiB outstanding, 1 MiB buffers of which at least
-     * 1 MiB - 8 - 24 KiB are used before one is retired: 8 of them, and 2. */
-    EXPECT_EQ(1024u * 1024, iface->am.buf_size);
-    EXPECT_EQ(10u, iface->am.num_bufs);
+        /* 8 x 1 MiB outstanding, 1 MiB buffers of which at least
+         * 1 MiB - 8 - 24 KiB are used before one is retired: 8 of them, and
+         * 2. */
+        EXPECT_EQ(1024u * 1024, iface->am.buf_size);
+        EXPECT_EQ(10u, iface->am.num_bufs);
 
-    /* The tag overflow ring: 8 x 512 KiB outstanding, 1 MiB buffers of which
-     * at least 1 MiB - 24 KiB are used before one is retired: 4, and 2, so no
-     * larger than the AM ring. Advertised sizes do not follow the ring. */
-    ASSERT_NE(nullptr, iface->tag.pte);
-    EXPECT_EQ(24u * 1024, iface->tag.max_msg);
-    EXPECT_EQ(1024u * 1024, iface->tag.buf_size);
-    EXPECT_EQ(6u, iface->tag.num_bufs);
-    EXPECT_LE(iface->tag.num_bufs * iface->tag.buf_size,
-              iface->am.num_bufs * iface->am.buf_size);
-    EXPECT_EQ((size_t)UINT32_MAX,
-              get_entity().iface_attr().cap.tag.recv.max_zcopy);
+        /* The tag overflow ring: 8 x 512 KiB outstanding, 1 MiB buffers of
+         * which at least 1 MiB - 24 KiB are used before one is retired: 4, and
+         * 2, so no larger than the AM ring. Advertised sizes do not follow the
+         * ring. */
+        ASSERT_NE(nullptr, iface->tag.pte);
+        EXPECT_EQ(24u * 1024, iface->tag.max_msg);
+        EXPECT_EQ(1024u * 1024, iface->tag.buf_size);
+        EXPECT_EQ(6u, iface->tag.num_bufs);
+        EXPECT_LE(iface->tag.num_bufs * iface->tag.buf_size,
+                  iface->am.num_bufs * iface->am.buf_size);
+        EXPECT_EQ((size_t)UINT32_MAX,
+                  get_entity().iface_attr().cap.tag.recv.max_zcopy);
 
-    /* Unexpected messages the credits let be outstanding: 8 x 512 slots, at
-     * least one of them each. */
-    EXPECT_EQ(8u * 512, iface->tag.unexp_max);
+        /* Unexpected messages the credits let be outstanding: 8 x 512 slots, at
+         * least one of them each. */
+        EXPECT_EQ(8u * 512, iface->tag.unexp_max);
 
-    /* 8 x 512 slots, 512 receives of 3 events each, 64 reserved, 128 slack. */
-    EXPECT_EQ(8u * 512 + 512 * 3 + 64 + 128, iface->rx_eq.num_events);
-    EXPECT_EQ(64u, iface->rx_eq.reserved_slots);}
+        /* 8 x 512 slots, 512 receives of 3 events each, 64 reserved, 128
+         * slack. */
+        EXPECT_EQ(8u * 512 + 512 * 3 + 64 + 128, iface->rx_eq.num_events);
+        EXPECT_EQ(64u, iface->rx_eq.reserved_slots);
+    }
 };
 
-UCS_TEST_P(test_cxi_iface_sized, sized_by_default)
-{
+UCS_TEST_P(test_cxi_iface_sized, sized_by_default) {
     check_default_sizes();
 }
 
@@ -401,8 +397,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_16_senders, sized_for_more_senders)
-{
+UCS_TEST_P(test_cxi_iface_16_senders, sized_for_more_senders) {
     uct_cxi_iface_t *iface = cxi_iface();
 
     EXPECT_EQ(1024u * 1024, iface->am.buf_size);
@@ -430,8 +425,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_explicit, explicit_sizes_are_used)
-{
+UCS_TEST_P(test_cxi_iface_explicit, explicit_sizes_are_used) {
     uct_cxi_iface_t *iface = cxi_iface();
 
     EXPECT_EQ(3u, iface->am.num_bufs);
@@ -459,8 +453,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_too_small, too_small_sizes_are_used_with_a_warning)
-{
+UCS_TEST_P(test_cxi_iface_too_small, too_small_sizes_are_used_with_a_warning) {
     uct_cxi_iface_t *iface = cxi_iface();
 
     EXPECT_EQ(2u, iface->am.num_bufs);
@@ -481,13 +474,13 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_big_buffers, buffer_size_is_not_message_size)
-{
+UCS_TEST_P(test_cxi_iface_big_buffers, buffer_size_is_not_message_size) {
     uct_cxi_iface_t *iface = cxi_iface();
 
     EXPECT_EQ(2u * 1024 * 1024, iface->am.buf_size);
     EXPECT_EQ(24576u, get_entity().iface_attr().cap.am.max_zcopy);
-    EXPECT_EQ(1024u * 1024 / UCT_CXI_FC_UNIT, iface->fc.unit_window[UCT_CXI_FC_AM]);
+    EXPECT_EQ(1024u * 1024 / UCT_CXI_FC_UNIT,
+              iface->fc.unit_window[UCT_CXI_FC_AM]);
 }
 
 #endif /* UCT_CXI_DISABLE_FC */
@@ -505,8 +498,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_tag_eager_above_am, am_covers_tag_eager)
-{
+UCS_TEST_P(test_cxi_iface_tag_eager_above_am, am_covers_tag_eager) {
     uct_cxi_iface_t *iface = cxi_iface();
     uct_iface_attr_t attr  = get_entity().iface_attr();
 
@@ -517,7 +509,8 @@ UCS_TEST_P(test_cxi_iface_tag_eager_above_am, am_covers_tag_eager)
 
 /** Without flow control the buffers are the same as with it: the windows still
  * say what they are sized for, so a comparison of the two is of the credit
- * scheme alone. (With flow control compiled out the default is this already.) */
+ * scheme alone. (With flow control compiled out the default is this
+ * already.) */
 class test_cxi_iface_no_fc : public test_cxi_iface_sized {
 protected:
     void configure() override
@@ -528,8 +521,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_no_fc, same_sizes_as_with_flow_control)
-{
+UCS_TEST_P(test_cxi_iface_no_fc, same_sizes_as_with_flow_control) {
     check_default_sizes();
 }
 
@@ -544,8 +536,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_unbatched, ring_and_ack)
-{
+UCS_TEST_P(test_cxi_iface_unbatched, ring_and_ack) {
     uct_cxi_iface_t *iface = cxi_iface();
 
     EXPECT_EQ(0u, iface->tx.ll_limit);
@@ -567,8 +558,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_iface_ll_always, ring_and_clamped_ack)
-{
+UCS_TEST_P(test_cxi_iface_ll_always, ring_and_clamped_ack) {
     uct_cxi_iface_t *iface = cxi_iface();
 
     EXPECT_EQ((unsigned)UINT_MAX, iface->tx.ll_limit);

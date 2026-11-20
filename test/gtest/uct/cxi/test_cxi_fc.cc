@@ -7,7 +7,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #ifndef UCT_CXI_DISABLE_FC
@@ -45,21 +45,19 @@ public:
     {
         uct_cxi_iface_t *iface  = cxi_iface(ent);
         uct_cxi_iface_t *riface = cxi_iface(remote);
-        uct_cxi_md_t    *md     = uct_cxi_iface_md(iface);
-        uint32_t         key    = CXI_MATCH_ID(md->pid_bits,
-                                               riface->domain->pid,
-                                               uct_cxi_iface_md(riface)->
-                                                       device.nid);
-        khiter_t         iter   = kh_get(uct_cxi_peer_hash, &iface->fc.peers,
-                                         key);
+        uct_cxi_md_t *md        = uct_cxi_iface_md(iface);
+        uint32_t key  = CXI_MATCH_ID(md->pid_bits, riface->domain->pid,
+                                     uct_cxi_iface_md(riface)->device.nid);
+        khiter_t iter = kh_get(uct_cxi_peer_hash, &iface->fc.peers, key);
 
         return (iter == kh_end(&iface->fc.peers)) ?
-               NULL : kh_value(&iface->fc.peers, iter);
+                       NULL :
+                       kh_value(&iface->fc.peers, iter);
     }
 
     /** Progress both ifaces until @a done, for at most @a timeout_sec. */
-    bool progress_until(const std::function<bool()> &done,
-                        double timeout_sec = 5.0)
+    bool
+    progress_until(const std::function<bool()> &done, double timeout_sec = 5.0)
     {
         ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(timeout_sec);
 
@@ -79,15 +77,15 @@ public:
  * the target's address, but was created from the initiator field of the CREQ
  * event, so this also checks the two agree.
  */
-UCS_TEST_P(test_cxi_fc, handshake_basic)
-{
+UCS_TEST_P(test_cxi_fc, handshake_basic) {
     sender().connect_to_iface(0, receiver());
     uct_cxi_peer_t *peer = peer_of(sender(), 0);
     ASSERT_NE(nullptr, peer);
 
     ASSERT_TRUE(progress_until([&]() {
         return peer->state == UCT_CXI_PEER_UP;
-    })) << "handshake did not complete, peer state " << (int)peer->state;
+    })) << "handshake did not complete, peer state "
+        << (int)peer->state;
 
     /* Nothing has been spent yet: what the target granted is what is left. */
     uct_cxi_iface_t *riface = cxi_iface(receiver());
@@ -116,8 +114,7 @@ UCS_TEST_P(test_cxi_fc, handshake_basic)
  * Each direction is its own handshake: endpoints created both ways at once
  * both complete.
  */
-UCS_TEST_P(test_cxi_fc, handshake_both_directions)
-{
+UCS_TEST_P(test_cxi_fc, handshake_both_directions) {
     sender().connect_to_iface(0, receiver());
     receiver().connect_to_iface(0, sender());
     uct_cxi_peer_t *fwd = peer_of(sender(), 0);
@@ -128,7 +125,8 @@ UCS_TEST_P(test_cxi_fc, handshake_both_directions)
     ASSERT_TRUE(progress_until([&]() {
         return (fwd->state == UCT_CXI_PEER_UP) &&
                (rev->state == UCT_CXI_PEER_UP);
-    })) << "states " << (int)fwd->state << " / " << (int)rev->state;
+    })) << "states "
+        << (int)fwd->state << " / " << (int)rev->state;
 
     /* The initiator's own record of the target and the target's record of the
      * initiator are one and the same object for each side. */
@@ -139,8 +137,7 @@ UCS_TEST_P(test_cxi_fc, handshake_both_directions)
 /**
  * Endpoints to the same remote iface share one peer and one handshake.
  */
-UCS_TEST_P(test_cxi_fc, one_peer_per_remote_iface)
-{
+UCS_TEST_P(test_cxi_fc, one_peer_per_remote_iface) {
     sender().connect_to_iface(0, receiver());
     sender().connect_to_iface(1, receiver());
     uct_cxi_peer_t *peer = peer_of(sender(), 0);
@@ -148,9 +145,8 @@ UCS_TEST_P(test_cxi_fc, one_peer_per_remote_iface)
 
     EXPECT_EQ(peer, peer_of(sender(), 1));
     EXPECT_EQ(1u, kh_size(&cxi_iface(sender())->fc.peers));
-    ASSERT_TRUE(progress_until([&]() {
-        return peer->state == UCT_CXI_PEER_UP;
-    }));
+    ASSERT_TRUE(
+            progress_until([&]() { return peer->state == UCT_CXI_PEER_UP; }));
 }
 
 
@@ -170,8 +166,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_fc_legacy, peer_without_control_channel)
-{
+UCS_TEST_P(test_cxi_fc_legacy, peer_without_control_channel) {
     ASSERT_NE(nullptr, cxi_iface(sender()));
     ASSERT_EQ(nullptr, cxi_iface(receiver())->ctrl.pte)
             << "FC_ENABLE=n must not open the control PTE";
@@ -182,8 +177,9 @@ UCS_TEST_P(test_cxi_fc_legacy, peer_without_control_channel)
 
     ASSERT_TRUE(progress_until([&]() {
         return peer->state == UCT_CXI_PEER_LEGACY;
-    })) << "peer state " << (int)peer->state << ", expected LEGACY ("
-        << UCT_CXI_PEER_LEGACY << ")";
+    })) << "peer state "
+        << (int)peer->state << ", expected LEGACY (" << UCT_CXI_PEER_LEGACY
+        << ")";
     EXPECT_EQ(nullptr, peer->conn);
     EXPECT_EQ(0u, cxi_iface(sender())->fc.num_connecting);
 }
@@ -195,8 +191,7 @@ UCS_TEST_P(test_cxi_fc_legacy, peer_without_control_channel)
  * delay starts at 50 microseconds and doubles) and has a record of the
  * handshake until the answer arrives, which then goes away with it.
  */
-UCS_TEST_P(test_cxi_fc, handshake_resends_until_answered)
-{
+UCS_TEST_P(test_cxi_fc, handshake_resends_until_answered) {
     sender().connect_to_iface(0, receiver());
     uct_cxi_peer_t *peer = peer_of(sender(), 0);
     ASSERT_NE(nullptr, peer);
@@ -250,10 +245,9 @@ public:
     }
 };
 
-UCS_TEST_P(test_cxi_fc_ctrl_eq, overflow_does_not_stall_the_control_channel)
-{
+UCS_TEST_P(test_cxi_fc_ctrl_eq, overflow_does_not_stall_the_control_channel) {
     sender().connect_to_iface(0, receiver());
-    uct_cxi_peer_t  *peer   = peer_of(sender(), 0);
+    uct_cxi_peer_t *peer    = peer_of(sender(), 0);
     uct_cxi_iface_t *siface = cxi_iface(sender());
     uct_cxi_iface_t *riface = cxi_iface(receiver());
     ASSERT_NE(nullptr, peer);
@@ -279,8 +273,8 @@ UCS_TEST_P(test_cxi_fc_ctrl_eq, overflow_does_not_stall_the_control_channel)
                (riface->ctrl.outstanding == 0) &&
                (peer->state == UCT_CXI_PEER_UP);
     })) << "control sends still outstanding: sender "
-        << siface->ctrl.outstanding << ", receiver "
-        << riface->ctrl.outstanding << ", peer state " << (int)peer->state;
+        << siface->ctrl.outstanding << ", receiver " << riface->ctrl.outstanding
+        << ", peer state " << (int)peer->state;
 
     /* They have given back what they held of the TX queue. */
     EXPECT_EQ(0u, siface->tx.ctrl_used);
@@ -293,14 +287,13 @@ UCS_TEST_P(test_cxi_fc_ctrl_eq, overflow_does_not_stall_the_control_channel)
  * UCT_CXI_TX_EQ_CTRL_SLOTS of them still go out, and they count in
  * tx.outstanding; the slots come back with their completions.
  */
-UCS_TEST_P(test_cxi_fc_ctrl_eq, control_messages_have_tx_slots_of_their_own)
-{
+UCS_TEST_P(test_cxi_fc_ctrl_eq, control_messages_have_tx_slots_of_their_own) {
     cxi_connect(sender(), 0, receiver());
-    uct_cxi_peer_t  *peer   = peer_of(sender(), 0);
+    uct_cxi_peer_t *peer    = peer_of(sender(), 0);
     uct_cxi_iface_t *siface = cxi_iface(sender());
-    uct_ep_h         ep     = sender().ep(0);
-    unsigned         saved  = siface->tx.max_inflight;
-    uint64_t         payload = 0;
+    uct_ep_h ep             = sender().ep(0);
+    unsigned saved          = siface->tx.max_inflight;
+    uint64_t payload        = 0;
 
     ASSERT_TRUE(progress_until([&]() { return siface->tx.outstanding == 0; }));
 
@@ -322,7 +315,8 @@ UCS_TEST_P(test_cxi_fc_ctrl_eq, control_messages_have_tx_slots_of_their_own)
     siface->tx.max_inflight = saved;
     ASSERT_TRUE(progress_until([&]() {
         return (siface->tx.outstanding == 0) && (siface->tx.ctrl_used == 0);
-    })) << "outstanding " << siface->tx.outstanding << ", reserved slots taken "
+    })) << "outstanding "
+        << siface->tx.outstanding << ", reserved slots taken "
         << siface->tx.ctrl_used;
     EXPECT_TRUE(send_creq(peer));
 }
@@ -340,8 +334,7 @@ public:
     }
 };
 
-UCS_TEST_P(test_cxi_fc_timeout, unanswered_handshake_fails)
-{
+UCS_TEST_P(test_cxi_fc_timeout, unanswered_handshake_fails) {
     sender().connect_to_iface(0, receiver());
     uct_cxi_peer_t *peer = peer_of(sender(), 0);
     ASSERT_NE(nullptr, peer);
@@ -349,7 +342,7 @@ UCS_TEST_P(test_cxi_fc_timeout, unanswered_handshake_fails)
     /* The target is never progressed. Giving up is reported with a warning. */
     {
         scoped_log_handler wrap_warn(wrap_warns_logger);
-        ucs_time_t         until = ucs_get_time() + ucs_time_from_sec(1.0);
+        ucs_time_t until = ucs_get_time() + ucs_time_from_sec(1.0);
 
         while ((peer->state != UCT_CXI_PEER_FAILED) &&
                (ucs_get_time() < until)) {
@@ -363,8 +356,7 @@ UCS_TEST_P(test_cxi_fc_timeout, unanswered_handshake_fails)
 
     uint64_t payload = 0;
     EXPECT_EQ(UCS_ERR_ENDPOINT_TIMEOUT,
-              uct_ep_am_short(sender().ep(0), 1, 0, &payload,
-                              sizeof(payload)));
+              uct_ep_am_short(sender().ep(0), 1, 0, &payload, sizeof(payload)));
 }
 
 /**
@@ -379,8 +371,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_fc_off, no_peers_when_disabled)
-{
+UCS_TEST_P(test_cxi_fc_off, no_peers_when_disabled) {
     sender().connect_to_iface(0, receiver());
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
 
@@ -395,8 +386,8 @@ UCS_TEST_P(test_cxi_fc_off, no_peers_when_disabled)
  * ------------------------------------------------------------------------
  */
 
-static ucs_status_t count_am_handler(void *arg, void *data, size_t length,
-                                     unsigned flags)
+static ucs_status_t
+count_am_handler(void *arg, void *data, size_t length, unsigned flags)
 {
     ++*static_cast<unsigned*>(arg);
     return UCS_OK;
@@ -408,7 +399,7 @@ static ucs_status_t count_am_handler(void *arg, void *data, size_t length,
  */
 class test_cxi_fc_credits : public test_cxi_fc {
 public:
-    static const uint8_t  AM_ID      = 1;
+    static const uint8_t AM_ID       = 1;
     static const unsigned MSG_WINDOW = 8;
 
     void init() override
@@ -435,7 +426,7 @@ public:
     unsigned m_received;
 };
 
-const uint8_t  test_cxi_fc_credits::AM_ID;
+const uint8_t test_cxi_fc_credits::AM_ID;
 const unsigned test_cxi_fc_credits::MSG_WINDOW;
 
 
@@ -443,17 +434,16 @@ const unsigned test_cxi_fc_credits::MSG_WINDOW;
  * Sends stop when the credits run out, and resume when the receiver has
  * processed some and handed them back.
  */
-UCS_TEST_P(test_cxi_fc_credits, sends_block_without_credits_then_resume)
-{
+UCS_TEST_P(test_cxi_fc_credits, sends_block_without_credits_then_resume) {
     count_receives();
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h        ep   = sender().ep(0);
+    uct_ep_h ep          = sender().ep(0);
     uct_cxi_peer_t *peer = peer_of(sender(), 0);
     ASSERT_EQ(UCT_CXI_PEER_UP, peer->state);
     EXPECT_EQ((int)MSG_WINDOW, peer->tx.avail_slots);
 
     /* The receiver never runs, so processes nothing and returns nothing. */
-    unsigned     sent = 0;
+    unsigned sent = 0;
     ucs_status_t st;
     while ((st = send_short(ep)) == UCS_OK) {
         ASSERT_LE(++sent, 10 * MSG_WINDOW) << "credits never ran out";
@@ -481,15 +471,14 @@ UCS_TEST_P(test_cxi_fc_credits, sends_block_without_credits_then_resume)
  * the retry of the progress loop that sends it). Until then the sender has
  * not got the credits back.
  */
-UCS_TEST_P(test_cxi_fc_credits, grant_waits_for_control_room_then_goes)
-{
+UCS_TEST_P(test_cxi_fc_credits, grant_waits_for_control_room_then_goes) {
     count_receives();
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h         ep     = sender().ep(0);
-    uct_cxi_peer_t  *peer   = peer_of(sender(), 0);
+    uct_ep_h ep             = sender().ep(0);
+    uct_cxi_peer_t *peer    = peer_of(sender(), 0);
     uct_cxi_iface_t *riface = cxi_iface(receiver());
-    unsigned         saved  = riface->ctrl.max_inflight;
-    unsigned         sent   = 0;
+    unsigned saved          = riface->ctrl.max_inflight;
+    unsigned sent           = 0;
 
     /* As far as the receiver knows its control channel has no room for a
      * message. */
@@ -526,23 +515,22 @@ UCS_TEST_P(test_cxi_fc_credits, grant_waits_for_control_room_then_goes)
  * by hand.
  */
 struct fc_pending_send {
-    uct_pending_req_t        req;
-    test_cxi_fc_credits     *test;
-    uct_ep_h                 ep;
-    bool                     done;
+    uct_pending_req_t   req;
+    test_cxi_fc_credits *test;
+    uct_ep_h            ep;
+    bool                done;
 };
 
 static ucs_status_t fc_pending_send_cb(uct_pending_req_t *self)
 {
     fc_pending_send *p = ucs_container_of(self, fc_pending_send, req);
-    ucs_status_t     st = p->test->send_short(p->ep);
+    ucs_status_t st    = p->test->send_short(p->ep);
 
     p->done = (st == UCS_OK);
     return st;
 }
 
-UCS_TEST_P(test_cxi_fc_credits, pending_send_resumes_when_credits_return)
-{
+UCS_TEST_P(test_cxi_fc_credits, pending_send_resumes_when_credits_return) {
     count_receives();
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -576,11 +564,10 @@ UCS_TEST_P(test_cxi_fc_credits, pending_send_resumes_when_credits_return)
  * nothing more, the sender has nothing to send. The sender probes, and the
  * receiver says it again.
  */
-UCS_TEST_P(test_cxi_fc_credits, lost_grant_is_recovered_by_a_probe)
-{
+UCS_TEST_P(test_cxi_fc_credits, lost_grant_is_recovered_by_a_probe) {
     count_receives();
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h        ep    = sender().ep(0);
+    uct_ep_h ep           = sender().ep(0);
     uct_cxi_peer_t *peer  = peer_of(sender(), 0);
     uct_cxi_peer_t *rpeer = find_peer(receiver(), sender());
     ASSERT_NE(nullptr, rpeer);
@@ -599,8 +586,9 @@ UCS_TEST_P(test_cxi_fc_credits, lost_grant_is_recovered_by_a_probe)
                (rpeer->rx.acked_slots == rpeer->rx.ret_slots) &&
                (rpeer->rx.ret_slots == sent) &&
                (cxi_iface(receiver())->ctrl.outstanding == 0);
-    })) << "received " << m_received << ", acknowledged "
-        << rpeer->rx.acked_slots << " of " << rpeer->rx.ret_slots;
+    })) << "received "
+        << m_received << ", acknowledged " << rpeer->rx.acked_slots << " of "
+        << rpeer->rx.ret_slots;
     peer->state = UCT_CXI_PEER_UP;
 
     ASSERT_EQ(0, peer->tx.avail_slots) << "the sender got the grant after all";
@@ -629,18 +617,17 @@ UCS_TEST_P(test_cxi_fc_credits, lost_grant_is_recovered_by_a_probe)
  * exactly what the receiver processed, and the sender's view of what it was
  * handed back never gets ahead of that.
  */
-UCS_TEST_P(test_cxi_fc_credits, credits_are_conserved)
-{
+UCS_TEST_P(test_cxi_fc_credits, credits_are_conserved) {
     static const unsigned TOTAL = 200;
 
     count_receives();
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h        ep   = sender().ep(0);
-    uct_cxi_peer_t *tx   = peer_of(sender(), 0);
-    uct_cxi_peer_t *rx   = find_peer(receiver(), sender());
+    uct_ep_h ep        = sender().ep(0);
+    uct_cxi_peer_t *tx = peer_of(sender(), 0);
+    uct_cxi_peer_t *rx = find_peer(receiver(), sender());
     ASSERT_NE(nullptr, rx);
 
-    unsigned sent = 0;
+    unsigned sent       = 0;
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(10.0);
     while ((sent < TOTAL) && (ucs_get_time() < deadline)) {
         if (send_short(ep) == UCS_OK) {
@@ -655,7 +642,8 @@ UCS_TEST_P(test_cxi_fc_credits, credits_are_conserved)
     EXPECT_EQ(TOTAL, tx->tx.used_slots);
     EXPECT_EQ(rx->rx.ret_slots, tx->tx.used_slots)
             << "the receiver must have processed exactly what was spent";
-    EXPECT_EQ(rx->rx.ret_units[UCT_CXI_FC_AM], tx->tx.used_units[UCT_CXI_FC_AM]);
+    EXPECT_EQ(rx->rx.ret_units[UCT_CXI_FC_AM],
+              tx->tx.used_units[UCT_CXI_FC_AM]);
 
     /* The sender has been handed back no more than was processed, and what it
      * has not been handed is below a grant threshold (else a GRANT is due, and
@@ -666,7 +654,8 @@ UCS_TEST_P(test_cxi_fc_credits, credits_are_conserved)
     })) << "a grant was due but never arrived";
     EXPECT_LE((int32_t)(tx->tx.ret_slots - rx->rx.ret_slots), 0);
     EXPECT_EQ((int32_t)MSG_WINDOW,
-              tx->tx.avail_slots + (int32_t)(tx->tx.used_slots - tx->tx.ret_slots));
+              tx->tx.avail_slots +
+                      (int32_t)(tx->tx.used_slots - tx->tx.ret_slots));
 }
 
 /**
@@ -674,16 +663,16 @@ UCS_TEST_P(test_cxi_fc_credits, credits_are_conserved)
  * of its own for each. Tag sends are not charged yet, so the charges are made
  * by hand, against a tag pool filled in by hand.
  */
-UCS_TEST_P(test_cxi_fc_credits, slots_are_shared_and_buffer_space_is_per_class)
-{
+UCS_TEST_P(test_cxi_fc_credits,
+           slots_are_shared_and_buffer_space_is_per_class) {
     cxi_connect(sender(), 0, receiver());
 
-    uct_cxi_ep_t    *ep    = ucs_derived_of(sender().ep(0), uct_cxi_ep_t);
+    uct_cxi_ep_t *ep       = ucs_derived_of(sender().ep(0), uct_cxi_ep_t);
     uct_cxi_iface_t *iface = cxi_iface(sender());
-    uct_cxi_peer_t  *peer  = ep->peer;
-    const int32_t    slots = peer->tx.avail_slots;
-    const int32_t    am    = peer->tx.avail_units[UCT_CXI_FC_AM];
-    int              credited;
+    uct_cxi_peer_t *peer   = ep->peer;
+    const int32_t slots    = peer->tx.avail_slots;
+    const int32_t am       = peer->tx.avail_units[UCT_CXI_FC_AM];
+    int credited;
 
     ASSERT_EQ((int32_t)MSG_WINDOW, slots);
     peer->tx.avail_units[UCT_CXI_FC_TAG] = 100;
@@ -724,7 +713,7 @@ UCS_TEST_P(test_cxi_fc_credits, slots_are_shared_and_buffer_space_is_per_class)
     EXPECT_EQ(UCS_ERR_NO_RESOURCE,
               uct_cxi_fc_reserve(ep, iface, UCT_CXI_FC_TAG, 2, 0, &credited));
     iface->tx.credit_block = 0;
-    peer->tx.avail_slots = slots - 3;
+    peer->tx.avail_slots   = slots - 3;
 
     /* A refund puts each charge back where it came from. */
     uct_cxi_fc_refund(iface, ep, UCT_CXI_FC_TAG, 2, 100);
@@ -752,8 +741,7 @@ public:
     }
 };
 
-UCS_TEST_P(test_cxi_fc_piggyback, credits_ride_on_a_reverse_message)
-{
+UCS_TEST_P(test_cxi_fc_piggyback, credits_ride_on_a_reverse_message) {
     static const unsigned N = 5;
 
     count_receives();
@@ -781,7 +769,8 @@ UCS_TEST_P(test_cxi_fc_piggyback, credits_ride_on_a_reverse_message)
     ASSERT_UCS_OK(uct_ep_am_short(receiver().ep(0), AM_ID, 0, &payload,
                                   sizeof(payload)));
     ASSERT_TRUE(progress_until([&]() { return back == 1; }));
-    EXPECT_EQ(N, tx->tx.ret_slots) << "the piggybacked credits were not applied";
+    EXPECT_EQ(N, tx->tx.ret_slots)
+            << "the piggybacked credits were not applied";
     EXPECT_EQ((int32_t)64, tx->tx.avail_slots);
 }
 
@@ -791,8 +780,7 @@ UCS_TEST_P(test_cxi_fc_piggyback, credits_ride_on_a_reverse_message)
  * Nothing is sent from the sender here; what the receiver owes is set by hand,
  * as if it had processed that much.
  */
-UCS_TEST_P(test_cxi_fc_piggyback, every_counter_rides_a_reverse_message)
-{
+UCS_TEST_P(test_cxi_fc_piggyback, every_counter_rides_a_reverse_message) {
     unsigned back = 0;
 
     ASSERT_UCS_OK(uct_iface_set_am_handler(sender().iface(), AM_ID,
@@ -834,8 +822,7 @@ UCS_TEST_P(test_cxi_fc_piggyback, every_counter_rides_a_reverse_message)
 /**
  * A pure GRANT carries the same counters, whole.
  */
-UCS_TEST_P(test_cxi_fc_piggyback, grant_carries_every_counter)
-{
+UCS_TEST_P(test_cxi_fc_piggyback, grant_carries_every_counter) {
     cxi_connect(sender(), 0, receiver());
     uct_cxi_peer_t *tx = peer_of(sender(), 0);
     uct_cxi_peer_t *rx = find_peer(receiver(), sender());
@@ -880,10 +867,9 @@ public:
     }
 };
 
-UCS_TEST_P(test_cxi_fc_large_window, counters_are_carried_in_granules)
-{
+UCS_TEST_P(test_cxi_fc_large_window, counters_are_carried_in_granules) {
     static const unsigned SHIFT = 9; /* 2^24 units: 2^15 granules of 2^9 */
-    unsigned back = 0;
+    unsigned back               = 0;
 
     ASSERT_UCS_OK(uct_iface_set_am_handler(sender().iface(), AM_ID,
                                            count_am_handler, &back, 0));
@@ -954,25 +940,25 @@ public:
 /**
  * Byte credits limit large sends independently of the message count.
  */
-UCS_TEST_P(test_cxi_fc_bytes, byte_credits_limit_large_sends)
-{
-    const size_t len      = sender().iface_attr().cap.am.max_zcopy;
-    unsigned     received = 0;
+UCS_TEST_P(test_cxi_fc_bytes, byte_credits_limit_large_sends) {
+    const size_t len  = sender().iface_attr().cap.am.max_zcopy;
+    unsigned received = 0;
 
     ASSERT_EQ(24576u, len);
     ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), 1,
                                            count_am_handler, &received, 0));
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h        ep   = sender().ep(0);
+    uct_ep_h ep          = sender().ep(0);
     uct_cxi_peer_t *peer = peer_of(sender(), 0);
 
-    ASSERT_EQ(96u * 1024 / UCT_CXI_FC_UNIT, (unsigned)peer->tx.avail_units[UCT_CXI_FC_AM]);
+    ASSERT_EQ(96u * 1024 / UCT_CXI_FC_UNIT,
+              (unsigned)peer->tx.avail_units[UCT_CXI_FC_AM]);
 
     std::vector<uint8_t> buf(len, 0x5A);
-    uct_mem_h            memh = reg(sender(), buf.data(), len);
-    uct_iov_t            iov  = {buf.data(), len, memh, 0, 1};
+    uct_mem_h memh = reg(sender(), buf.data(), len);
+    uct_iov_t iov  = {buf.data(), len, memh, 0, 1};
 
-    unsigned     sent = 0;
+    unsigned sent = 0;
     ucs_status_t st;
     while ((st = uct_ep_am_zcopy(ep, 1, NULL, 0, &iov, 1, 0, NULL)) ==
            UCS_INPROGRESS) {
@@ -985,16 +971,16 @@ UCS_TEST_P(test_cxi_fc_bytes, byte_credits_limit_large_sends)
 
     ASSERT_TRUE(progress_until([&]() { return received == sent; }));
     ASSERT_TRUE(progress_until([&]() {
-        return peer->tx.avail_units[UCT_CXI_FC_AM] >= (int32_t)UCT_CXI_FC_UNITS(len);
+        return peer->tx.avail_units[UCT_CXI_FC_AM] >=
+               (int32_t)UCT_CXI_FC_UNITS(len);
     })) << "byte credits never came back";
     EXPECT_EQ(UCS_INPROGRESS,
               uct_ep_am_zcopy(ep, 1, NULL, 0, &iov, 1, 0, NULL));
     ASSERT_TRUE(progress_until([&]() { return received == sent + 1; }));
 
     /* Completions are delivered through progress, so drain them. */
-    ASSERT_TRUE(progress_until([&]() {
-        return cxi_iface(sender())->tx.outstanding == 0;
-    }));
+    ASSERT_TRUE(progress_until(
+            [&]() { return cxi_iface(sender())->tx.outstanding == 0; }));
     dereg(sender(), memh);
 }
 
@@ -1005,19 +991,18 @@ UCS_TEST_P(test_cxi_fc_bytes, byte_credits_limit_large_sends)
  * The receiver's AM PTE is disabled, so the sender's messages are accepted
  * locally and then completed with PT_DISABLED.
  */
-UCS_TEST_P(test_cxi_fc_credits, failed_send_is_refunded)
-{
+UCS_TEST_P(test_cxi_fc_credits, failed_send_is_refunded) {
     count_receives();
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h         ep    = sender().ep(0);
-    uct_cxi_peer_t  *peer  = peer_of(sender(), 0);
+    uct_ep_h ep             = sender().ep(0);
+    uct_cxi_peer_t *peer    = peer_of(sender(), 0);
     uct_cxi_iface_t *siface = cxi_iface(sender());
     uct_cxi_iface_t *riface = cxi_iface(receiver());
 
     struct c_set_state_cmd ss = {};
-    ss.command.opcode = C_CMD_TGT_SETSTATE;
-    ss.ptlte_index    = riface->am.pte->ptn;
-    ss.ptlte_state    = C_PTLTE_DISABLED;
+    ss.command.opcode         = C_CMD_TGT_SETSTATE;
+    ss.ptlte_index            = riface->am.pte->ptn;
+    ss.ptlte_state            = C_PTLTE_DISABLED;
     ASSERT_EQ(UCS_OK, uct_cxi_iface_tgt_post(riface, &ss));
     usleep(100000); /* let the PTE reach the disabled state */
 
@@ -1033,7 +1018,8 @@ UCS_TEST_P(test_cxi_fc_credits, failed_send_is_refunded)
         EXPECT_EQ((int)MSG_WINDOW - 3, peer->tx.avail_slots)
                 << "charged when sent";
 
-        ASSERT_TRUE(progress_until([&]() { return siface->tx.outstanding == 0; }));
+        ASSERT_TRUE(
+                progress_until([&]() { return siface->tx.outstanding == 0; }));
 
         /* Let the receiver finish re-enabling its PTE while still wrapped. */
         ucs_time_t until = ucs_get_time() + ucs_time_from_sec(0.5);
@@ -1061,8 +1047,8 @@ struct ring_rx_t {
 
 static const size_t RING_MSG_LEN = 100 * 1024;
 
-static ucs_status_t ring_am_handler(void *arg, void *data, size_t length,
-                                    unsigned flags)
+static ucs_status_t
+ring_am_handler(void *arg, void *data, size_t length, unsigned flags)
 {
     ring_rx_t *rx = static_cast<ring_rx_t*>(arg);
 
@@ -1105,10 +1091,9 @@ public:
  * How many of the messages fail depends on how the receive buffers are laid
  * out, so this checks what must hold either way, not a count.
  */
-UCS_TEST_P(test_cxi_fc_ring, failed_put_is_not_delivered)
-{
+UCS_TEST_P(test_cxi_fc_ring, failed_put_is_not_delivered) {
     static const unsigned N = 14;
-    ring_rx_t             rx = {0, 0};
+    ring_rx_t rx            = {0, 0};
 
     /* The failures are logged by both sides. */
     scoped_log_handler wrap_err(wrap_errors_logger);
@@ -1117,14 +1102,14 @@ UCS_TEST_P(test_cxi_fc_ring, failed_put_is_not_delivered)
     ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), 1,
                                            ring_am_handler, &rx, 0));
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h         ep     = sender().ep(0);
-    uct_cxi_peer_t  *tx     = peer_of(sender(), 0);
-    uct_cxi_peer_t  *rxpeer = find_peer(receiver(), sender());
+    uct_ep_h ep            = sender().ep(0);
+    uct_cxi_peer_t *tx     = peer_of(sender(), 0);
+    uct_cxi_peer_t *rxpeer = find_peer(receiver(), sender());
     ASSERT_NE(nullptr, rxpeer);
 
     std::vector<uint8_t> buf(RING_MSG_LEN, 0x5A);
-    uct_mem_h            memh = reg(sender(), buf.data(), RING_MSG_LEN);
-    uct_iov_t            iov  = {buf.data(), RING_MSG_LEN, memh, 0, 1};
+    uct_mem_h memh = reg(sender(), buf.data(), RING_MSG_LEN);
+    uct_iov_t iov  = {buf.data(), RING_MSG_LEN, memh, 0, 1};
 
     for (unsigned i = 0; i < N; i++) {
         ASSERT_EQ(UCS_INPROGRESS,
@@ -1132,9 +1117,8 @@ UCS_TEST_P(test_cxi_fc_ring, failed_put_is_not_delivered)
     }
 
     /* Let every completion and target event run its course. */
-    ASSERT_TRUE(progress_until([&]() {
-        return cxi_iface(sender())->tx.outstanding == 0;
-    }));
+    ASSERT_TRUE(progress_until(
+            [&]() { return cxi_iface(sender())->tx.outstanding == 0; }));
     ucs_time_t until = ucs_get_time() + ucs_time_from_sec(0.5);
     while (ucs_get_time() < until) {
         uct_iface_progress(sender().iface());
@@ -1153,8 +1137,8 @@ UCS_TEST_P(test_cxi_fc_ring, failed_put_is_not_delivered)
     /* Credits come back only for what was processed. */
     EXPECT_EQ(rx.received, rxpeer->rx.ret_slots);
     EXPECT_EQ((int32_t)cxi_iface(receiver())->fc.slot_window,
-              tx->tx.avail_slots + (int32_t)(tx->tx.used_slots -
-                                            tx->tx.ret_slots));
+              tx->tx.avail_slots +
+                      (int32_t)(tx->tx.used_slots - tx->tx.ret_slots));
 
     dereg(sender(), memh);
 }

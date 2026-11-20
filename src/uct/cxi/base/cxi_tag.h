@@ -145,8 +145,9 @@ typedef struct uct_cxi_tag_ctx_priv {
  *   1. iface->rdzv.pte is a matching PTE with one wildcard LE; matching mode
  *      only puts the Get on the wire format that carries match_bits.
  *   2. The Put carries this op's id in cmd.rendezvous_id.
- *   3. The receiver reads it from its RENDEZVOUS event and stamps it into its
- *      Get's match_bits (hardware does the same for an auto-issued Get).
+ *   3. The receiver reads it from its RENDEZVOUS event and stamps it into the
+ *      match_bits of its Get (hardware does the same for an auto-issued
+ *      Get).
  *   4. The resulting C_EVENT_GET reports match_bits, so
  *      uct_cxi_iface_tag_handle_rdzv_get indexes ops[id] directly. It completes
  *      the op, except for a Get that UCP issued for an unexpected rendezvous
@@ -348,7 +349,8 @@ void uct_cxi_iface_tag_handle_rdzv_get(uct_cxi_iface_t *iface,
 /* uct_cxi_send_op_t::handler of a rendezvous Put's own ACK */
 void uct_cxi_rdzv_put_ack_comp(uct_cxi_send_op_t *op, ucs_status_t status);
 
-/* uct_cxi_send_op_t::handler of a software-issued rendezvous Get's REPLY */
+/* uct_cxi_send_op_t::handler of the REPLY of a software-issued rendezvous
+ * Get */
 void uct_cxi_rdzv_get_comp(uct_cxi_send_op_t *op, ucs_status_t status);
 
 /*

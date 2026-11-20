@@ -506,7 +506,6 @@ err_free_pend:
     self->tag.fences   = NULL;
     self->tag.slot_pos = NULL;
     self->tag.pend     = NULL;
-err_free_cancel_ctx:
     ucs_free(self->tag.cancel_ctx);
     self->tag.cancel_ctx = NULL;
 err_free_free_list:
@@ -2310,7 +2309,7 @@ void uct_cxi_iface_tag_handle_rdzv_match(uct_cxi_iface_t *iface,
             return;
         }
         /* SEEN_REPLY arrives later via uct_cxi_rdzv_get_comp() once this
-         * Get's own C_EVENT_REPLY lands. */
+         * C_EVENT_REPLY of this Get lands. */
     }
     /*
      * get_issued==1 (common): the NIC's own pull covers the whole message and
@@ -2419,8 +2418,8 @@ void uct_cxi_iface_tag_handle_rdzv_reply(uct_cxi_iface_t *iface,
                                       UCT_CXI_RNDV_SEEN_REPLY, status);
 }
 
-/* uct_cxi_send_op_t::handler for a software-issued rendezvous Get's REPLY,
- * dispatched through the generic path (we built its user_ptr). */
+/* uct_cxi_send_op_t::handler for the REPLY of a software-issued rendezvous
+ * Get, dispatched through the generic path (we built its user_ptr). */
 void uct_cxi_rdzv_get_comp(uct_cxi_send_op_t *op, ucs_status_t status)
 {
     uct_cxi_rdzv_get_op_t *rop = (uct_cxi_rdzv_get_op_t*)op;
@@ -2525,7 +2524,7 @@ static ucs_status_t uct_cxi_tag_short_send(uct_cxi_ep_t *ep, uct_tag_t tag,
     UCT_CHECK_LENGTH(length, 0, C_MAX_IDC_PAYLOAD_UNR, what);
 
     if (uct_cxi_iface_tx_blocked(iface, &iface->tag.fc)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     status = uct_cxi_fc_reserve(ep, iface, UCT_CXI_FC_TAG,
@@ -2651,7 +2650,7 @@ ucs_status_t uct_cxi_ep_tag_eager_zcopy(uct_ep_h tl_ep, uct_tag_t tag,
     UCT_CHECK_LENGTH(length, 0, iface->tag.max_msg, "tag_eager_zcopy");
 
     if (uct_cxi_iface_tx_blocked(iface, &iface->tag.fc)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     status = uct_cxi_fc_reserve(ep, iface, UCT_CXI_FC_TAG,
@@ -2662,7 +2661,7 @@ ucs_status_t uct_cxi_ep_tag_eager_zcopy(uct_ep_h tl_ep, uct_tag_t tag,
 
     op = ucs_mpool_get(&iface->tx.op_pool);
     if (ucs_unlikely(op == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
     uct_cxi_send_op_set(op, ep, comp, NULL);
 

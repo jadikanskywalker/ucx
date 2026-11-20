@@ -21,7 +21,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_rma.h"
@@ -42,9 +42,9 @@
 namespace {
 
 struct recv_record {
-    uct_tag_t             tag;
-    uint64_t              imm;
-    std::vector<uint8_t>  data;
+    uct_tag_t            tag;
+    uint64_t             imm;
+    std::vector<uint8_t> data;
 };
 
 struct multi_unexp_ctx {
@@ -52,15 +52,15 @@ struct multi_unexp_ctx {
 };
 
 ucs_status_t multi_unexp_eager_cb(void *arg, void *data, size_t length,
-                                  unsigned flags, uct_tag_t stag,
-                                  uint64_t imm, void **context)
+                                  unsigned flags, uct_tag_t stag, uint64_t imm,
+                                  void **context)
 {
-    multi_unexp_ctx *ctx = static_cast<multi_unexp_ctx *>(arg);
-    recv_record       rec;
+    multi_unexp_ctx *ctx = static_cast<multi_unexp_ctx*>(arg);
+    recv_record rec;
     rec.tag = stag;
     rec.imm = imm;
-    rec.data.assign(static_cast<uint8_t *>(data),
-                    static_cast<uint8_t *>(data) + length);
+    rec.data.assign(static_cast<uint8_t*>(data),
+                    static_cast<uint8_t*>(data) + length);
     ctx->msgs.push_back(rec);
     return UCS_OK;
 }
@@ -104,12 +104,14 @@ protected:
          * no-arg create_entity(), which substitutes a dummy eager_cb we
          * can't observe (same reasoning as test_cxi_tag_base::init()). */
         uct_test::init();
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, multi_unexp_eager_cb, multi_unexp_rndv_cb,
-                &m_unexp, &m_unexp)); /* sender   */
-        m_entities.push_back(uct_test::create_entity(
-                0, NULL, multi_unexp_eager_cb, multi_unexp_rndv_cb,
-                &m_unexp, &m_unexp)); /* receiver */
+        m_entities.push_back(
+                uct_test::create_entity(0, NULL, multi_unexp_eager_cb,
+                                        multi_unexp_rndv_cb, &m_unexp,
+                                        &m_unexp)); /* sender   */
+        m_entities.push_back(
+                uct_test::create_entity(0, NULL, multi_unexp_eager_cb,
+                                        multi_unexp_rndv_cb, &m_unexp,
+                                        &m_unexp)); /* receiver */
 
         check_caps_skip(UCT_IFACE_FLAG_TAG_EAGER_SHORT |
                         UCT_IFACE_FLAG_TAG_EAGER_BCOPY |
@@ -142,7 +144,7 @@ protected:
     static long ovf_buf_idx_of(uct_cxi_iface_t *iface, uint64_t start)
     {
         uint64_t base_iova = iface->tag.rx_mh.iova_offset +
-                            (uint64_t)(uintptr_t)iface->tag.rx_base;
+                             (uint64_t)(uintptr_t)iface->tag.rx_base;
         return (long)((start - base_iova) / iface->tag.buf_size);
     }
 };
@@ -158,19 +160,18 @@ protected:
  * confirmations -- not just on the triggering (auto-unlinked) arrival
  * alone, which is what the pre-Step-2 code did unconditionally.
  */
-UCS_TEST_P(test_cxi_tag_ovf, no_premature_repost)
-{
-    static const uct_tag_t TAG_A  = 0xA000000000000001ULL;
-    static const uct_tag_t TAG_B  = 0xB000000000000002ULL;
-    static const uct_tag_t TAG_C  = 0xC000000000000003ULL;
-    static const size_t    LEN_A  = 300;
-    static const size_t    LEN_B  = 500; /* 300+500=800; buf_size(1024)-800
+UCS_TEST_P(test_cxi_tag_ovf, no_premature_repost) {
+    static const uct_tag_t TAG_A = 0xA000000000000001ULL;
+    static const uct_tag_t TAG_B = 0xB000000000000002ULL;
+    static const uct_tag_t TAG_C = 0xC000000000000003ULL;
+    static const size_t LEN_A    = 300;
+    static const size_t LEN_B    = 500; /* 300+500=800; buf_size(1024)-800
                                            * =224 < min_free(512) -- triggers
                                            * auto_unlinked on B's own Put. */
-    static const size_t    LEN_C  = 64;
-    static const uint8_t   FILL_A = 0xAA;
-    static const uint8_t   FILL_B = 0xBB;
-    static const uint8_t   FILL_C = 0xCC;
+    static const size_t LEN_C    = 64;
+    static const uint8_t FILL_A  = 0xAA;
+    static const uint8_t FILL_B  = 0xBB;
+    static const uint8_t FILL_C  = 0xCC;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -180,18 +181,21 @@ UCS_TEST_P(test_cxi_tag_ovf, no_premature_repost)
             << "test assumes a single ring buffer -- did the "
                "CXI_TAG_OVERFLOW_NUM_BUFS override not take effect?";
 
-    struct pack_arg { uint8_t fill; size_t len; };
+    struct pack_arg {
+        uint8_t fill;
+        size_t  len;
+    };
     auto pack = [](void *dst, void *a) -> size_t {
-        auto *p = static_cast<pack_arg *>(a);
+        auto *p = static_cast<pack_arg*>(a);
         memset(dst, p->fill, p->len);
         return p->len;
     };
 
     pack_arg arg_a = {FILL_A, LEN_A};
     pack_arg arg_b = {FILL_B, LEN_B};
-    ssize_t  ret_a = uct_ep_tag_eager_bcopy(ep, TAG_A, 0, +pack, &arg_a, 0);
+    ssize_t ret_a  = uct_ep_tag_eager_bcopy(ep, TAG_A, 0, +pack, &arg_a, 0);
     ASSERT_EQ(static_cast<ssize_t>(LEN_A), ret_a);
-    ssize_t  ret_b = uct_ep_tag_eager_bcopy(ep, TAG_B, 0, +pack, &arg_b, 0);
+    ssize_t ret_b = uct_ep_tag_eager_bcopy(ep, TAG_B, 0, +pack, &arg_b, 0);
     ASSERT_EQ(static_cast<ssize_t>(LEN_B), ret_b);
 
     /* Real elapsed time, no progress calls yet -- let both Puts actually
@@ -226,25 +230,27 @@ UCS_TEST_P(test_cxi_tag_ovf, no_premature_repost)
     ASSERT_EQ(2u, m_unexp.msgs.size());
     const recv_record *rec_a = NULL, *rec_b = NULL;
     for (auto &rec : m_unexp.msgs) { /* delivery order isn't guaranteed */
-        if (rec.tag == TAG_A) rec_a = &rec;
-        if (rec.tag == TAG_B) rec_b = &rec;
+        if (rec.tag == TAG_A)
+            rec_a = &rec;
+        if (rec.tag == TAG_B)
+            rec_b = &rec;
     }
-    ASSERT_NE(static_cast<const recv_record *>(NULL), rec_a)
+    ASSERT_NE(static_cast<const recv_record*>(NULL), rec_a)
             << "message A never delivered";
-    ASSERT_NE(static_cast<const recv_record *>(NULL), rec_b)
+    ASSERT_NE(static_cast<const recv_record*>(NULL), rec_b)
             << "message B never delivered";
 
     ASSERT_EQ(LEN_A, rec_a->data.size());
     for (size_t i = 0; i < LEN_A; i++) {
-        EXPECT_EQ(FILL_A, rec_a->data[i])
-                << "A byte " << i << " corrupted -- possible premature "
-                   "repost/memory reuse";
+        EXPECT_EQ(FILL_A, rec_a->data[i]) << "A byte " << i
+                                          << " corrupted -- possible premature "
+                                             "repost/memory reuse";
     }
     ASSERT_EQ(LEN_B, rec_b->data.size());
     for (size_t i = 0; i < LEN_B; i++) {
-        EXPECT_EQ(FILL_B, rec_b->data[i])
-                << "B byte " << i << " corrupted -- possible premature "
-                   "repost/memory reuse";
+        EXPECT_EQ(FILL_B, rec_b->data[i]) << "B byte " << i
+                                          << " corrupted -- possible premature "
+                                             "repost/memory reuse";
     }
 
     /* Confirm the ring's single LE is genuinely usable again: a fresh
@@ -297,11 +303,10 @@ UCS_TEST_P(test_cxi_tag_ovf, no_premature_repost)
  * "not found", which is what makes routing the ref-count release through
  * that confirmation instead of through tag_handle_eager_match() sound.
  */
-UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
-{
-    static const uct_tag_t TAG     = 0xABCD000000000001ULL;
-    static const size_t    PAY_LEN = 32;
-    static const uint8_t   FILL    = 0x42;
+UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete) {
+    static const uct_tag_t TAG  = 0xABCD000000000001ULL;
+    static const size_t PAY_LEN = 32;
+    static const uint8_t FILL   = 0x42;
 
     struct captured {
         uint8_t  event_type;
@@ -316,8 +321,8 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
     };
 
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h          ep     = sender().ep(0);
-    uct_cxi_iface_t  *riface = cxi_iface(receiver());
+    uct_ep_h ep             = sender().ep(0);
+    uct_cxi_iface_t *riface = cxi_iface(receiver());
 
     std::vector<uint8_t> tx_buf(PAY_LEN, FILL);
     ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, TAG, tx_buf.data(), PAY_LEN));
@@ -329,7 +334,7 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
     usleep(100000);
 
     std::vector<uint8_t> rx_buf(PAY_LEN, 0);
-    uct_mem_h            rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
     uct_cxi_tag_recv_ctx rctx;
     memset(&rctx, 0, sizeof(rctx));
     uct_iov_t iov;
@@ -340,8 +345,7 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
     iov.count  = 1;
 
     ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
-                                           UCS_MASK(64), &iov, 1,
-                                           &rctx.super));
+                                           UCS_MASK(64), &iov, 1, &rctx.super));
 
     /* Let the priority-LE APPEND and hardware's own search-on-append fully
      * resolve before software looks at anything. */
@@ -359,15 +363,15 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
                     continue; /* not this PTE -- ignore for this capture */
                 }
                 captured c;
-                c.event_type  = ev->hdr.event_type;
-                c.rc          = cxi_event_rc(ev);
-                c.ptl_list    = ev->tgt_long.ptl_list;
-                c.buffer_id   = ev->tgt_long.buffer_id;
-                c.match_bits  = ev->tgt_long.match_bits;
-                c.mlength     = ev->tgt_long.mlength;
-                c.rlength     = ev->tgt_long.rlength;
-                c.rendezvous  = ev->tgt_long.rendezvous;
-                c.start       = ev->tgt_long.start;
+                c.event_type = ev->hdr.event_type;
+                c.rc         = cxi_event_rc(ev);
+                c.ptl_list   = ev->tgt_long.ptl_list;
+                c.buffer_id  = ev->tgt_long.buffer_id;
+                c.match_bits = ev->tgt_long.match_bits;
+                c.mlength    = ev->tgt_long.mlength;
+                c.rlength    = ev->tgt_long.rlength;
+                c.rendezvous = ev->tgt_long.rendezvous;
+                c.start      = ev->tgt_long.start;
                 events.push_back(c);
             }
             cxi_eq_ack_events(riface->rx_eq.evtq);
@@ -384,9 +388,8 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
                          << " rc=" << events[i].rc
                          << " ptl_list=" << (int)events[i].ptl_list
                          << " buffer_id=" << events[i].buffer_id
-                         << " match_bits=0x" << std::hex
-                         << events[i].match_bits << std::dec
-                         << " mlength=" << events[i].mlength
+                         << " match_bits=0x" << std::hex << events[i].match_bits
+                         << std::dec << " mlength=" << events[i].mlength
                          << " rlength=" << events[i].rlength
                          << " rendezvous=" << (int)events[i].rendezvous;
     }
@@ -400,12 +403,10 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
     int arrival_idx = -1, match_idx = -1;
     for (size_t i = 0; i < events.size(); i++) {
         if ((events[i].event_type == C_EVENT_PUT) &&
-            (events[i].ptl_list == C_PTL_LIST_OVERFLOW) &&
-            (arrival_idx < 0)) {
+            (events[i].ptl_list == C_PTL_LIST_OVERFLOW) && (arrival_idx < 0)) {
             arrival_idx = (int)i;
         }
-        if ((events[i].event_type == C_EVENT_PUT_OVERFLOW) &&
-            (match_idx < 0)) {
+        if ((events[i].event_type == C_EVENT_PUT_OVERFLOW) && (match_idx < 0)) {
             match_idx = (int)i;
         }
     }
@@ -446,15 +447,15 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
      * doesn't append an LE at all. */
     {
         struct c_target_cmd sd = {};
-        sd.command.opcode = C_CMD_TGT_SEARCH_AND_DELETE;
-        sd.ptl_list       = C_PTL_LIST_UNEXPECTED;
-        sd.ptlte_index    = riface->tag.pte->ptn;
-        sd.match_bits     = TAG;
-        sd.ignore_bits    = 0;
-        sd.match_id       = CXI_MATCH_ID_ANY;
-        sd.length         = -1U;
-        sd.buffer_id      = UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID;
-        sd.use_once       = 1;
+        sd.command.opcode      = C_CMD_TGT_SEARCH_AND_DELETE;
+        sd.ptl_list            = C_PTL_LIST_UNEXPECTED;
+        sd.ptlte_index         = riface->tag.pte->ptn;
+        sd.match_bits          = TAG;
+        sd.ignore_bits         = 0;
+        sd.match_id            = CXI_MATCH_ID_ANY;
+        sd.length              = -1U;
+        sd.buffer_id           = UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID;
+        sd.use_once            = 1;
 
         int ret = cxi_cq_emit_target(riface->tgt.cmdq, &sd);
         ASSERT_EQ(0, ret) << "manual SEARCH_AND_DELETE emit failed";
@@ -495,16 +496,16 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
 
     ASSERT_GE(sd_events.size(), 1u)
             << "manual SEARCH_AND_DELETE produced no event within 1 s";
-    UCS_TEST_MESSAGE << "manual SEARCH_AND_DELETE produced "
-                     << sd_events.size() << " event(s)";
+    UCS_TEST_MESSAGE << "manual SEARCH_AND_DELETE produced " << sd_events.size()
+                     << " event(s)";
     for (size_t i = 0; i < sd_events.size(); i++) {
         UCS_TEST_MESSAGE << "manual SEARCH_AND_DELETE event[" << i
-                         << "]: type=" << (int)sd_events[i].event_type
-                         << " (" << (sd_events[i].event_type ==
-                                    C_EVENT_PUT_OVERFLOW ?
-                                            "C_EVENT_PUT_OVERFLOW" :
-                            sd_events[i].event_type == C_EVENT_SEARCH ?
-                                    "C_EVENT_SEARCH" : "other")
+                         << "]: type=" << (int)sd_events[i].event_type << " ("
+                         << (sd_events[i].event_type == C_EVENT_PUT_OVERFLOW ?
+                                     "C_EVENT_PUT_OVERFLOW" :
+                             sd_events[i].event_type == C_EVENT_SEARCH ?
+                                     "C_EVENT_SEARCH" :
+                                     "other")
                          << ") rc=" << sd_events[i].rc
                          << " buffer_id=" << sd_events[i].buffer_id
                          << " start=0x" << std::hex << sd_events[i].start
@@ -532,8 +533,7 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
     }
     if (sd_confirm_idx < 0) {
         for (size_t i = 0; i < sd_events.size(); i++) {
-            if (sd_events[i].buffer_id ==
-                UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID) {
+            if (sd_events[i].buffer_id == UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID) {
                 sd_confirm_idx = (int)i;
                 break;
             }
@@ -559,7 +559,7 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
      * confirmation this test has no need to observe. */
     for (unsigned i = 0; i < riface->tag.max_outstanding; i++) {
         if (riface->tag.ctx[i] == &rctx.super) {
-            riface->tag.ctx[i] = NULL;
+            riface->tag.ctx[i]                              = NULL;
             riface->tag.free_list[riface->tag.free_count++] = (uint16_t)i;
             break;
         }
@@ -573,8 +573,8 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
      * outcomes, matching cxip_claim_onload_cb()'s own contract (only ever
      * expects C_EVENT_PUT_OVERFLOW, checks cxi_event_rc() for found vs.
      * not, never a companion C_EVENT_SEARCH either way). */
-    static const uct_tag_t TAG2    = 0xABCD000000000002ULL;
-    static const uint8_t   FILL2   = 0x24;
+    static const uct_tag_t TAG2 = 0xABCD000000000002ULL;
+    static const uint8_t FILL2  = 0x24;
 
     std::vector<uint8_t> tx_buf2(PAY_LEN, FILL2);
     ASSERT_UCS_OK(uct_ep_tag_eager_short(ep, TAG2, tx_buf2.data(), PAY_LEN));
@@ -590,7 +590,7 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
      * this leftover arrival, not part of the SEARCH_AND_DELETE at all). */
     {
         ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(1.0);
-        bool       seen     = false;
+        bool seen           = false;
         while (!seen && (ucs_get_time() < deadline)) {
             const union c_event *ev;
             while ((ev = cxi_eq_get_event(riface->rx_eq.evtq)) != NULL) {
@@ -610,15 +610,15 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
     std::vector<captured> sd_events2;
     {
         struct c_target_cmd sd2 = {};
-        sd2.command.opcode = C_CMD_TGT_SEARCH_AND_DELETE;
-        sd2.ptl_list       = C_PTL_LIST_UNEXPECTED;
-        sd2.ptlte_index    = riface->tag.pte->ptn;
-        sd2.match_bits     = TAG2;
-        sd2.ignore_bits    = 0;
-        sd2.match_id       = CXI_MATCH_ID_ANY;
-        sd2.length         = -1U;
-        sd2.buffer_id      = UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID; /* buf_idx 0 */
-        sd2.use_once       = 1;
+        sd2.command.opcode      = C_CMD_TGT_SEARCH_AND_DELETE;
+        sd2.ptl_list            = C_PTL_LIST_UNEXPECTED;
+        sd2.ptlte_index         = riface->tag.pte->ptn;
+        sd2.match_bits          = TAG2;
+        sd2.ignore_bits         = 0;
+        sd2.match_id            = CXI_MATCH_ID_ANY;
+        sd2.length              = -1U;
+        sd2.buffer_id = UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID; /* buf_idx 0 */
+        sd2.use_once  = 1;
 
         int ret = cxi_cq_emit_target(riface->tgt.cmdq, &sd2);
         ASSERT_EQ(0, ret) << "second manual SEARCH_AND_DELETE emit failed";
@@ -654,19 +654,19 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
                      << "produced " << sd_events2.size() << " event(s)";
     for (size_t i = 0; i < sd_events2.size(); i++) {
         UCS_TEST_MESSAGE << "won-case event[" << i
-                         << "]: type=" << (int)sd_events2[i].event_type
-                         << " (" << (sd_events2[i].event_type ==
-                                    C_EVENT_PUT_OVERFLOW ?
-                                            "C_EVENT_PUT_OVERFLOW" :
-                            sd_events2[i].event_type == C_EVENT_SEARCH ?
-                                    "C_EVENT_SEARCH" : "other")
+                         << "]: type=" << (int)sd_events2[i].event_type << " ("
+                         << (sd_events2[i].event_type == C_EVENT_PUT_OVERFLOW ?
+                                     "C_EVENT_PUT_OVERFLOW" :
+                             sd_events2[i].event_type == C_EVENT_SEARCH ?
+                                     "C_EVENT_SEARCH" :
+                                     "other")
                          << ") rc=" << sd_events2[i].rc
                          << " buffer_id=" << sd_events2[i].buffer_id
                          << " match_bits=0x" << std::hex
                          << sd_events2[i].match_bits << std::dec
-                         << " mlength=" << sd_events2[i].mlength
-                         << " start=0x" << std::hex << sd_events2[i].start
-                         << std::dec << " -> buf_idx="
+                         << " mlength=" << sd_events2[i].mlength << " start=0x"
+                         << std::hex << sd_events2[i].start << std::dec
+                         << " -> buf_idx="
                          << ovf_buf_idx_of(riface, sd_events2[i].start);
     }
     EXPECT_EQ(1u, sd_events2.size())
@@ -675,7 +675,7 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
                "cxip_claim_onload_cb() contract";
     ASSERT_FALSE(sd_events2.empty());
     EXPECT_EQ(static_cast<uint8_t>(C_EVENT_PUT_OVERFLOW),
-             sd_events2[0].event_type);
+              sd_events2[0].event_type);
     EXPECT_EQ(C_RC_OK, sd_events2[0].rc)
             << "genuinely-unexpected TAG2 should have been found+deleted";
     EXPECT_EQ(TAG2, sd_events2[0].match_bits);
@@ -696,26 +696,25 @@ UCS_TEST_P(test_cxi_tag_ovf, raw_event_order_and_manual_search_delete)
  * succeed, and the results, read from the raw queue (no uct_iface_progress(),
  * so no dispatch interferes), must come back complete and in post order.
  */
-UCS_TEST_P(test_cxi_tag_ovf, tgt_post_waits_for_full_cmdq)
-{
-    static const uct_tag_t TAG   = 0xFEED000000000001ULL;
+UCS_TEST_P(test_cxi_tag_ovf, tgt_post_waits_for_full_cmdq) {
+    static const uct_tag_t TAG  = 0xFEED000000000001ULL;
     /* Larger than the ring (UCT_CXI_CMDQ_DEPTH) so it must fill at least
      * once, small enough that the results fit in the RX queue unread. */
-    static const unsigned  COUNT = 3 * UCT_CXI_CMDQ_DEPTH / 2;
+    static const unsigned COUNT = 3 * UCT_CXI_CMDQ_DEPTH / 2;
 
     uct_cxi_iface_t *riface = cxi_iface(receiver());
 
     for (unsigned i = 0; i < COUNT; i++) {
         struct c_target_cmd sd = {};
-        sd.command.opcode = C_CMD_TGT_SEARCH_AND_DELETE;
-        sd.ptl_list       = C_PTL_LIST_UNEXPECTED;
-        sd.ptlte_index    = riface->tag.pte->ptn;
-        sd.match_bits     = TAG;
-        sd.ignore_bits    = 0;
-        sd.match_id       = CXI_MATCH_ID_ANY;
-        sd.length         = -1U;
-        sd.use_once       = 1;
-        sd.buffer_id      = UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID - i;
+        sd.command.opcode      = C_CMD_TGT_SEARCH_AND_DELETE;
+        sd.ptl_list            = C_PTL_LIST_UNEXPECTED;
+        sd.ptlte_index         = riface->tag.pte->ptn;
+        sd.match_bits          = TAG;
+        sd.ignore_bits         = 0;
+        sd.match_id            = CXI_MATCH_ID_ANY;
+        sd.length              = -1U;
+        sd.use_once            = 1;
+        sd.buffer_id           = UCT_CXI_TAG_SEARCH_DELETE_BUFFER_ID - i;
         ASSERT_EQ(UCS_OK, uct_cxi_iface_tgt_post(riface, &sd))
                 << "post " << i << " of " << COUNT;
     }
@@ -817,21 +816,21 @@ protected:
     {
         uct_cxi_iface_t *siface = cxi_iface(sender());
         uct_cxi_iface_t *riface = cxi_iface(receiver());
-        uct_ep_h         uep    = sender().ep(0);
-        uct_cxi_ep_t    *ep     = ucs_derived_of(uep, uct_cxi_ep_t);
-        uct_tag_t        tag    = 0xAC00000000000000ULL + m_case++;
-        size_t           len    = (kind == SEND_RNDV) ? RNDV_LEN : PAY_LEN;
+        uct_ep_h uep            = sender().ep(0);
+        uct_cxi_ep_t *ep        = ucs_derived_of(uep, uct_cxi_ep_t);
+        uct_tag_t tag           = 0xAC00000000000000ULL + m_case++;
+        size_t len              = (kind == SEND_RNDV) ? RNDV_LEN : PAY_LEN;
         std::vector<uint8_t> rx_buf(len, 0);
         std::vector<uint8_t> tx_buf(len, 0x5A);
-        uct_mem_h            rx_memh = UCT_MEM_HANDLE_NULL;
-        uct_mem_h            tx_memh = UCT_MEM_HANDLE_NULL;
+        uct_mem_h rx_memh = UCT_MEM_HANDLE_NULL;
+        uct_mem_h tx_memh = UCT_MEM_HANDLE_NULL;
         uct_cxi_tag_recv_ctx rctx;
-        uct_completion_t     comp;
-        uct_iov_t            siov, riov;
-        void                *rop = NULL;
+        uct_completion_t comp;
+        uct_iov_t siov, riov;
+        void *rop = NULL;
 
         memset(&rctx, 0, sizeof(rctx));
-        comp.func   = [](uct_completion_t *) {};
+        comp.func   = [](uct_completion_t*) {};
         comp.count  = 1;
         comp.status = UCS_OK;
 
@@ -859,12 +858,11 @@ protected:
 
         switch (kind) {
         case SEND_SHORT:
-            ASSERT_UCS_OK(uct_ep_tag_eager_short(uep, tag, tx_buf.data(),
-                                                 len));
+            ASSERT_UCS_OK(uct_ep_tag_eager_short(uep, tag, tx_buf.data(), len));
             break;
         case SEND_BCOPY: {
             auto pack = [](void *dst, void *arg) -> size_t {
-                size_t n = *static_cast<size_t *>(arg);
+                size_t n = *static_cast<size_t*>(arg);
                 memset(dst, 0x5A, n);
                 return n;
             };
@@ -881,14 +879,14 @@ protected:
         }
         case SEND_RNDV: {
             uct_cxi_rndv_hdr_wire_t hdr;
-            hdr.ep_id    = 0x1111111111111111ULL;
-            hdr.req_id   = tag;
-            hdr.md_index = 1;
+            hdr.ep_id           = 0x1111111111111111ULL;
+            hdr.req_id          = tag;
+            hdr.md_index        = 1;
             ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(uep, tag, &hdr,
                                                         sizeof(hdr), &siov, 1,
                                                         0, &comp);
-            ASSERT_FALSE(UCS_PTR_IS_ERR(sp)) << ucs_status_string(
-                    UCS_PTR_STATUS(sp));
+            ASSERT_FALSE(UCS_PTR_IS_ERR(sp))
+                    << ucs_status_string(UCS_PTR_STATUS(sp));
             rop = sp;
             break;
         }
@@ -896,11 +894,11 @@ protected:
 
         /* The first send on an endpoint of a rendezvous also sends the
          * announce, which has an ACK of its own. */
-        size_t                want_acks = (kind == SEND_RNDV) ? 2 : 1;
-        std::vector<ack_rec>  acks;
-        bool                  put_seen = false;
-        ack_rec               put      = {};
-        ucs_time_t            deadline = ucs_get_time() + ucs_time_from_sec(3.0);
+        size_t want_acks = (kind == SEND_RNDV) ? 2 : 1;
+        std::vector<ack_rec> acks;
+        bool put_seen       = false;
+        ack_rec put         = {};
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(3.0);
 
         while (((acks.size() < want_acks) || !put_seen) &&
                (ucs_get_time() < deadline)) {
@@ -943,23 +941,22 @@ protected:
             }
         }
 
-        EXPECT_NE(static_cast<const ack_rec *>(NULL), mine)
+        EXPECT_NE(static_cast<const ack_rec*>(NULL), mine)
                 << kind_name(kind) << ": no ACK seen";
         EXPECT_TRUE(put_seen) << kind_name(kind) << ": no arrival seen";
         if ((mine != NULL) && put_seen) {
             int expected_list = receive_posted ? C_PTL_LIST_PRIORITY :
                                                  C_PTL_LIST_OVERFLOW;
 
-            UCS_TEST_MESSAGE << kind_name(kind)
-                             << (receive_posted ? " [receive posted]" :
-                                                  " [unexpected]")
-                             << ": ACK rc=" << mine->rc << " ptl_list="
-                             << mine->ptl_list << " rendezvous="
-                             << mine->rendezvous << " mlength="
-                             << mine->mlength << "; arrival rc=" << put.rc
-                             << " ptl_list=" << put.ptl_list
-                             << " rendezvous=" << put.rendezvous
-                             << " mlength=" << put.mlength;
+            UCS_TEST_MESSAGE
+                    << kind_name(kind)
+                    << (receive_posted ? " [receive posted]" : " [unexpected]")
+                    << ": ACK rc=" << mine->rc << " ptl_list=" << mine->ptl_list
+                    << " rendezvous=" << mine->rendezvous
+                    << " mlength=" << mine->mlength << "; arrival rc=" << put.rc
+                    << " ptl_list=" << put.ptl_list
+                    << " rendezvous=" << put.rendezvous
+                    << " mlength=" << put.mlength;
             EXPECT_EQ(C_RC_OK, mine->rc);
             EXPECT_EQ(C_RC_OK, put.rc);
             EXPECT_EQ(expected_list, put.ptl_list)
@@ -976,7 +973,7 @@ protected:
         }
         if (acks.size() > 0) {
             if ((kind == SEND_BCOPY) || (kind == SEND_ZCOPY)) {
-                ucs_mpool_put(reinterpret_cast<void *>(acks[0].user_ptr));
+                ucs_mpool_put(reinterpret_cast<void*>(acks[0].user_ptr));
             }
         }
         if (kind == SEND_RNDV) {
@@ -1009,27 +1006,22 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_tag_ack, ack_list_eager_short)
-{
+UCS_TEST_P(test_cxi_tag_ack, ack_list_eager_short) {
     check_kind(SEND_SHORT);
 }
 
-UCS_TEST_P(test_cxi_tag_ack, ack_list_eager_bcopy)
-{
+UCS_TEST_P(test_cxi_tag_ack, ack_list_eager_bcopy) {
     check_kind(SEND_BCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_ack, ack_list_eager_zcopy)
-{
+UCS_TEST_P(test_cxi_tag_ack, ack_list_eager_zcopy) {
     check_kind(SEND_ZCOPY);
 }
 
-UCS_TEST_P(test_cxi_tag_ack, ack_list_rndv_zcopy)
-{
+UCS_TEST_P(test_cxi_tag_ack, ack_list_rndv_zcopy) {
     check_kind(SEND_RNDV);
 }
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_tag_ack, cxi)
 
 #endif /* UCT_CXI_DISABLE_FC */
-

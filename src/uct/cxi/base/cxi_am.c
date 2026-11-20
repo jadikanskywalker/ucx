@@ -86,16 +86,17 @@ ucs_status_t uct_cxi_ep_am_short(uct_ep_h tl_ep, uint8_t id, uint64_t header,
     uct_cxi_ep_t *ep       = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
     unsigned units         = UCT_CXI_FC_UNITS(sizeof(header) + length);
-    uint8_t buf[C_MAX_IDC_PAYLOAD_UNR];
+    uint8_t msg_buf[C_MAX_IDC_PAYLOAD_UNR];
     uint64_t fcbits;
     ucs_status_t status;
     int credited;
 
+    UCT_CHECK_AM_ID(id);
     UCT_CHECK_LENGTH(length, 0, C_MAX_IDC_PAYLOAD_UNR - sizeof(header),
                      "am_short");
 
     if (uct_cxi_iface_tx_blocked(iface, &iface->am.fc)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     status = uct_cxi_am_reserve(ep, iface, units, &credited, &fcbits);
@@ -103,8 +104,11 @@ ucs_status_t uct_cxi_ep_am_short(uct_ep_h tl_ep, uint8_t id, uint64_t header,
         return status;
     }
 
-    memcpy(buf, &header, sizeof(header));
-    memcpy(buf + sizeof(header), payload, length);
+    memcpy(msg_buf, &header, sizeof(header));
+    memcpy(msg_buf + sizeof(header), payload, length);
+
+    uct_iface_trace_am(&iface->super, UCT_AM_TRACE_TYPE_SEND, id, msg_buf,
+                       sizeof(header) + length, "TX: AM_SHORT");
 
     ucs_trace("cxi IDC_SEND: am_id=%u total_len=%zu "
               "nid=%u pid=%u idx_ext=%u "
@@ -114,7 +118,7 @@ ucs_status_t uct_cxi_ep_am_short(uct_ep_h tl_ep, uint8_t id, uint64_t header,
               (unsigned long)iface->tx.cmdq->hw_wp32);
 
     status = uct_cxi_ep_idc_send(ep, iface, ep->dfa_am, ep->dfa_am_idx_ext,
-                                 (uint64_t)id | fcbits, 0, buf,
+                                 (uint64_t)id | fcbits, 0, msg_buf,
                                  sizeof(header) + length, UCT_CXI_FC_AM, units,
                                  credited, "am_short");
     if (ucs_unlikely(status != UCS_OK)) {
@@ -187,8 +191,10 @@ ssize_t uct_cxi_ep_am_bcopy(uct_ep_h tl_ep, uint8_t id,
     ucs_status_t status;
     int credited;
 
+    UCT_CHECK_AM_ID(id);
+
     if (uct_cxi_iface_tx_blocked(iface, &iface->am.fc)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     /* The length is known only after packing, which must run once: reserve one
@@ -202,11 +208,14 @@ ssize_t uct_cxi_ep_am_bcopy(uct_ep_h tl_ep, uint8_t id,
     desc = ucs_mpool_get(&iface->tx.desc_pool);
     if (ucs_unlikely(desc == NULL)) {
         UCT_TL_IFACE_STAT_TX_NO_DESC(&iface->super);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     length = pack_cb(desc + 1, arg);
     units  = UCT_CXI_FC_UNITS(length);
+
+    uct_iface_trace_am(&iface->super, UCT_AM_TRACE_TYPE_SEND, id, desc + 1,
+                       length, "TX: AM_BCOPY");
 
     uct_cxi_send_op_set(&desc->op, ep, NULL, uct_cxi_send_desc_put_comp);
 
@@ -242,8 +251,9 @@ ssize_t uct_cxi_ep_am_bcopy(uct_ep_h tl_ep, uint8_t id,
 /*
  * AM straight from the caller's registered buffer (no send-side gather). A
  * header contiguous with the payload goes in one DMA; otherwise it travels
- * in cmd.header_data with UCT_CXI_AM_HDR_FLAG set, and the receiver prepends
- * it to the payload. The payload plus 8 bytes must fit one receive buffer.
+ * in cmd.header_data with UCT_CXI_AM_HDR_FLAG set and its length in
+ * cmd.remote_offset, and the receiver prepends it to the payload. The payload
+ * plus 8 bytes must fit one receive buffer.
  */
 ucs_status_t uct_cxi_ep_am_zcopy(uct_ep_h tl_ep, uint8_t id, const void *header,
                                  unsigned header_length, const uct_iov_t *iov,
@@ -252,8 +262,8 @@ ucs_status_t uct_cxi_ep_am_zcopy(uct_ep_h tl_ep, uint8_t id, const void *header,
 {
     uct_cxi_ep_t *ep           = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_iface_t *iface     = uct_cxi_ep_iface(ep);
-    uct_cxi_mem_handle_t *memh = (uct_cxi_mem_handle_t*)iov[0].memh;
-    size_t iov_length          = uct_iov_get_length(iov);
+    size_t iov_length          = (iovcnt > 0) ? uct_iov_get_length(iov) : 0;
+    uct_cxi_mem_handle_t *memh = NULL;
     struct c_full_dma_cmd cmd  = {};
     uct_cxi_send_op_t *op;
     size_t wire_len;
@@ -263,17 +273,24 @@ ucs_status_t uct_cxi_ep_am_zcopy(uct_ep_h tl_ep, uint8_t id, const void *header,
     int contiguous;
     int credited;
 
+    UCT_CHECK_AM_ID(id);
     UCT_CHECK_LENGTH(header_length, 0, sizeof(uint64_t), "am_zcopy header");
     UCT_CHECK_LENGTH(header_length + iov_length, 0, iface->am.max_zcopy,
                      "am_zcopy total");
 
     if (uct_cxi_iface_tx_blocked(iface, &iface->am.fc)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
+    }
+
+    /* An empty payload has no buffer, and so no memory handle: the header, if
+     * any, travels in the command. */
+    if (iov_length > 0) {
+        memh = (uct_cxi_mem_handle_t*)iov[0].memh;
     }
 
     /* What the target will see as the message's length, hence what it will
      * hand back: the header counts only when it travels in the payload. */
-    contiguous = (header_length > 0) &&
+    contiguous = (header_length > 0) && (iov_length > 0) &&
                  ((const uint8_t*)header + header_length ==
                   (const uint8_t*)iov[0].buffer);
     wire_len   = contiguous ? (header_length + iov_length) : iov_length;
@@ -286,21 +303,32 @@ ucs_status_t uct_cxi_ep_am_zcopy(uct_ep_h tl_ep, uint8_t id, const void *header,
 
     op = ucs_mpool_get(&iface->tx.op_pool);
     if (ucs_unlikely(op == NULL)) {
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_send_op_set(op, ep, comp, NULL);
 
-    uct_cxi_am_dma_init(ep, iface, memh->cxi_md->lac, op, &cmd);
+    uct_cxi_am_dma_init(ep, iface, (memh != NULL) ? memh->cxi_md->lac : 0, op,
+                        &cmd);
     cmd.match_bits  = (uint64_t)id | fcbits;
-    cmd.local_addr  = uct_cxi_mem_iova(memh,
-                                       contiguous ? header : iov[0].buffer);
     cmd.request_len = (uint32_t)wire_len;
+    if (memh != NULL) {
+        cmd.local_addr = uct_cxi_mem_iova(memh,
+                                          contiguous ? header : iov[0].buffer);
+    }
 
     if (!contiguous && (header_length > 0)) {
-        cmd.match_bits |= UCT_CXI_AM_HDR_FLAG;
+        /* The NIC ignores remote_offset for a managed buffer and reports it
+         * to the target, which needs the header's length. */
+        cmd.match_bits   |= UCT_CXI_AM_HDR_FLAG;
+        cmd.remote_offset = header_length;
         memcpy(&cmd.header_data, header, header_length);
     }
+
+    uct_iface_trace_am(&iface->super, UCT_AM_TRACE_TYPE_SEND, id,
+                       ((iov_length > 0) && !contiguous) ? iov[0].buffer :
+                                                           header,
+                       wire_len, "TX: AM_ZCOPY");
 
     status = uct_cxi_ep_dma_post(ep, iface, &cmd, "ep_am_zcopy");
     if (ucs_unlikely(status != UCS_OK)) {

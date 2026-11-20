@@ -110,6 +110,10 @@ typedef struct uct_cxi_ep {
 #endif
     /* Destroyed with sends in flight; the last completion frees it */
     uint8_t destroyed;
+    /* The last send was refused (UCS_ERR_NO_RESOURCE) and none went since */
+    uint8_t no_resource;
+    /* A pending request of this ep is being dispatched */
+    uint8_t pending_running;
     /* The one-time rendezvous-header announce has been sent */
     uint8_t rndv_hdr_announced;
 } uct_cxi_ep_t;
@@ -134,6 +138,7 @@ uct_cxi_ep_tx_commit(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface)
 {
     ep->outstanding++;
     iface->tx.outstanding++;
+    ep->no_resource = 0;
 }
 
 /*
@@ -143,8 +148,7 @@ uct_cxi_ep_tx_commit(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface)
  * LLRING_MODE at init: 0 never, 1 only when idle, UINT_MAX always. Call this
  * before counting the send in tx.outstanding.
  */
-static UCS_F_ALWAYS_INLINE void
-uct_cxi_iface_tx_ring(uct_cxi_iface_t *iface)
+static UCS_F_ALWAYS_INLINE void uct_cxi_iface_tx_ring(uct_cxi_iface_t *iface)
 {
     if (iface->tx.outstanding < iface->tx.ll_limit) {
         cxi_cq_ll_ring(iface->tx.cmdq);
@@ -179,6 +183,17 @@ uct_cxi_iface_tx_cstate(uct_cxi_iface_t *iface,
     return ret;
 }
 
+/* How long uct_ep_destroy waits for the sends in flight to complete. */
+#define UCT_CXI_EP_DRAIN_TIMEOUT_SEC 1.0
+
+/* UCS_ERR_NO_RESOURCE for a send on \a ep, counted in its statistics. */
+static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_no_resource(uct_cxi_ep_t *ep)
+{
+    UCS_STATS_UPDATE_COUNTER(ep->super.stats, UCT_EP_STAT_NO_RES, 1);
+    ep->no_resource = 1;
+    return UCS_ERR_NO_RESOURCE;
+}
+
 /* Emit and ring a DMA command; UCS_ERR_NO_RESOURCE if the queue is full. */
 static UCS_F_ALWAYS_INLINE ucs_status_t
 uct_cxi_ep_dma_post(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
@@ -188,7 +203,7 @@ uct_cxi_ep_dma_post(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
 
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, what, ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_iface_tx_ring(iface);
@@ -352,7 +367,7 @@ uct_cxi_fc_reserve(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface, unsigned cls,
             return UCS_OK;
         }
         iface->tx.credit_block = 1;
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     return uct_cxi_fc_reserve_slow(ep, iface, credited_p);
@@ -486,7 +501,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_idc_send(
     ret = uct_cxi_iface_tx_cstate(iface, &cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, what, ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     hdr.dfa         = dfa;
@@ -497,7 +512,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_idc_send(
     ret = cxi_cq_emit_idc_msg(iface->tx.cmdq, &hdr, data, length);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, what, ret);
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 
     uct_cxi_iface_tx_ring(iface);
@@ -520,6 +535,13 @@ void uct_cxi_ep_free(uct_cxi_ep_t *ep);
  */
 void uct_cxi_ep_flush_notify(uct_cxi_ep_t *ep, ucs_status_t status);
 
+/**
+ * Poll the TX queue until \a ep has no send outstanding, for at most
+ * \a timeout_sec: the sends complete, and so do their completions.
+ */
+void uct_cxi_iface_ep_drain(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep,
+                            double timeout_sec);
+
 /** Drop the flushes of \a ep without completing them (the iface is closing). */
 void uct_cxi_ep_flush_discard(uct_cxi_ep_t *ep);
 
@@ -531,6 +553,10 @@ void uct_cxi_ep_destroy(uct_ep_h tl_ep);
 ucs_status_t
 uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp);
 ucs_status_t uct_cxi_ep_fence(uct_ep_h tl_ep, unsigned flags);
+
+/** Whether @a tl_ep targets the iface at the addresses in @a params. */
+int uct_cxi_ep_is_connected(uct_ep_h tl_ep,
+                            const uct_ep_is_connected_params_t *params);
 
 ucs_status_t
 uct_cxi_ep_pending_add(uct_ep_h tl_ep, uct_pending_req_t *n, unsigned flags);

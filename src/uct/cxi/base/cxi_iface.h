@@ -102,6 +102,9 @@ typedef struct uct_cxi_device_addr {
     uint32_t nid;
 } UCS_S_PACKED uct_cxi_device_addr_t;
 
+/** NIDs are 20 bits wide in the Cassini dragonfly address (DFA). */
+#define UCT_CXI_NID_MAX 0xfffffu
+
 /** Per-iface address: the PID. */
 typedef struct uct_cxi_iface_addr {
     /* CXI Port ID assigned by cxil_alloc_domain */
@@ -219,7 +222,8 @@ typedef struct uct_cxi_pte_fc {
 #define UCT_CXI_TX_EQ_UNTRACKED 8U
 
 /* TX EQ slots, beyond tx.max_inflight, that only control messages may use
- * (tx.ctrl_used counts the ones taken), so that data sends cannot starve them. */
+ * (tx.ctrl_used counts the ones taken), so that data sends cannot starve
+ * them. */
 #ifndef UCT_CXI_DISABLE_FC
 #define UCT_CXI_TX_EQ_CTRL_SLOTS 16U
 #else
@@ -319,23 +323,26 @@ struct uct_cxi_iface {
 
     /* Shared initiator-side TX hardware */
     struct {
-        struct cxi_cq *cmdq;
+        struct cxi_cq       *cmdq;
         /* Communication profile / TC */
-        struct cxi_cp *cp;
+        struct cxi_cp       *cp;
         /* uct_cxi_send_op_t (zcopy, short) and uct_cxi_send_desc_t (bcopy) */
-        ucs_mpool_t   op_pool;
-        ucs_mpool_t   desc_pool;
-        size_t        max_bcopy;
+        ucs_mpool_t         op_pool;
+        ucs_mpool_t         desc_pool;
+        size_t              max_bcopy;
         /* In-flight sends, all EPs, and control messages */
-        unsigned      outstanding;
+        unsigned            outstanding;
+        /* How long uct_ep_destroy waits for the ep's sends to complete before
+         * leaving them to the progress loop (0: does not wait) */
+        double              ep_drain_sec;
         /* How many of them hold a slot reserved for control messages */
-        unsigned      ctrl_used;
+        unsigned            ctrl_used;
         /* Commands are written to the low-latency region while fewer sends than
          * this are outstanding; see uct_cxi_iface_tx_ring() */
-        unsigned      ll_limit;
+        unsigned            ll_limit;
         /* The last c_state emitted, which the NIC keeps; see
          * uct_cxi_iface_tx_cstate() */
-        int           cstate_valid;
+        int                 cstate_valid;
         struct c_cstate_cmd cstate;
 #ifndef UCT_CXI_DISABLE_FC
         /* Set by a send refused for lack of credits, for the pending dispatch

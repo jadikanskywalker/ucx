@@ -18,7 +18,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_am.h"
@@ -40,7 +40,8 @@
  * -------------------------------------------------------------------------
  */
 
-class test_cxi_am : public test_cxi_am_base {};
+class test_cxi_am : public test_cxi_am_base {
+};
 
 
 /* -------------------------------------------------------------------------
@@ -54,12 +55,11 @@ class test_cxi_am : public test_cxi_am_base {};
  * Wire data: [header(8B)][payload(64B)] = 72 bytes total.
  * Verify the handler receives the correct header and payload.
  */
-UCS_TEST_P(test_cxi_am, am_short_single)
-{
-    static const uint8_t  AM_ID    = 1;
-    static const uint64_t HEADER   = 0xDEADBEEF12345678ULL;
-    static const size_t   PAY_LEN  = 64;
-    static const uint8_t  PAY_FILL = 0xA0;
+UCS_TEST_P(test_cxi_am, am_short_single) {
+    static const uint8_t AM_ID    = 1;
+    static const uint64_t HEADER  = 0xDEADBEEF12345678ULL;
+    static const size_t PAY_LEN   = 64;
+    static const uint8_t PAY_FILL = 0xA0;
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
@@ -88,15 +88,15 @@ UCS_TEST_P(test_cxi_am, am_short_single)
 }
 
 /**
- * Send am_short at the maximum payload size (184 B = C_MAX_IDC_PAYLOAD_UNR - 8).
+ * Send am_short at the maximum payload size (184 B = C_MAX_IDC_PAYLOAD_UNR -
+ * 8).
  * Verify that the transport accepts it and delivers all bytes correctly.
  */
-UCS_TEST_P(test_cxi_am, am_short_max)
-{
-    static const uint8_t  AM_ID   = 2;
-    static const uint64_t HEADER  = 0xCAFEBABE00000001ULL;
+UCS_TEST_P(test_cxi_am, am_short_max) {
+    static const uint8_t AM_ID   = 2;
+    static const uint64_t HEADER = 0xCAFEBABE00000001ULL;
     /* C_MAX_IDC_PAYLOAD_UNR = 192; minus 8-byte header = 184 */
-    static const size_t   PAY_LEN = C_MAX_IDC_PAYLOAD_UNR - sizeof(uint64_t);
+    static const size_t PAY_LEN  = C_MAX_IDC_PAYLOAD_UNR - sizeof(uint64_t);
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
@@ -118,8 +118,8 @@ UCS_TEST_P(test_cxi_am, am_short_max)
     uint64_t recv_hdr = 0;
     memcpy(&recv_hdr, ctx.data.data(), sizeof(uint64_t));
     EXPECT_EQ(HEADER, recv_hdr);
-    EXPECT_EQ(0, memcmp(ctx.data.data() + sizeof(uint64_t),
-                        payload.data(), PAY_LEN))
+    EXPECT_EQ(0, memcmp(ctx.data.data() + sizeof(uint64_t), payload.data(),
+                        PAY_LEN))
             << "max-payload content mismatch";
 }
 
@@ -128,10 +128,9 @@ UCS_TEST_P(test_cxi_am, am_short_max)
  * Each uses a distinct AM ID, header, and payload pattern.
  * Verifies that the OVERFLOW buffer accumulates multiple messages correctly.
  */
-UCS_TEST_P(test_cxi_am, am_short_multiple)
-{
-    static const size_t  N       = 4;
-    static const size_t  PAY_LEN = 32;
+UCS_TEST_P(test_cxi_am, am_short_multiple) {
+    static const size_t N       = 4;
+    static const size_t PAY_LEN = 32;
 
     /* One context per AM ID. */
     uct_cxi_am_recv_ctx ctx[N];
@@ -144,17 +143,17 @@ UCS_TEST_P(test_cxi_am, am_short_multiple)
     uct_ep_h ep = sender().ep(0);
 
     for (size_t i = 0; i < N; i++) {
-        uint64_t hdr      = static_cast<uint64_t>(0x1000 + i);
-        uint8_t  payload[PAY_LEN];
+        uint64_t hdr = static_cast<uint64_t>(0x1000 + i);
+        uint8_t payload[PAY_LEN];
         memset(payload, static_cast<int>(0xB0 + i), PAY_LEN);
 
-        ASSERT_UCS_OK(uct_ep_am_short(ep, static_cast<uint8_t>(i + 1),
-                                      hdr, payload, PAY_LEN));
+        ASSERT_UCS_OK(uct_ep_am_short(ep, static_cast<uint8_t>(i + 1), hdr,
+                                      payload, PAY_LEN));
     }
 
     /* Poll until all handlers have fired. */
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
-    bool all_fired = false;
+    bool all_fired      = false;
     while (!all_fired && ucs_get_time() < deadline) {
         uct_iface_progress(sender().iface());
         uct_iface_progress(receiver().iface());
@@ -195,11 +194,10 @@ UCS_TEST_P(test_cxi_am, am_short_multiple)
  * Send a single am_bcopy with a 512-byte payload.
  * The pack_cb writes a known pattern; the handler verifies it.
  */
-UCS_TEST_P(test_cxi_am, am_bcopy_single)
-{
-    static const uint8_t  AM_ID    = 5;
-    static const size_t   PAY_LEN  = 512;
-    static const uint8_t  PAY_FILL = 0xC3;
+UCS_TEST_P(test_cxi_am, am_bcopy_single) {
+    static const uint8_t AM_ID    = 5;
+    static const size_t PAY_LEN   = 512;
+    static const uint8_t PAY_FILL = 0xC3;
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
@@ -208,9 +206,12 @@ UCS_TEST_P(test_cxi_am, am_bcopy_single)
     uct_ep_h ep = sender().ep(0);
 
     /* Pack a known pattern into the desc buffer. */
-    struct { uint8_t fill; size_t len; } arg = {PAY_FILL, PAY_LEN};
+    struct {
+        uint8_t fill;
+        size_t  len;
+    } arg     = {PAY_FILL, PAY_LEN};
     auto pack = [](void *dst, void *a) -> size_t {
-        auto *p = static_cast<decltype(arg) *>(a);
+        auto *p = static_cast<decltype(arg)*>(a);
         memset(dst, p->fill, p->len);
         return p->len;
     };
@@ -230,10 +231,9 @@ UCS_TEST_P(test_cxi_am, am_bcopy_single)
  * Send multiple am_bcopy messages with distinct per-message patterns.
  * Verifies that successive bcopy messages are independently delivered.
  */
-UCS_TEST_P(test_cxi_am, am_bcopy_multiple)
-{
-    static const size_t  N       = 4;
-    static const size_t  PAY_LEN = 256;
+UCS_TEST_P(test_cxi_am, am_bcopy_multiple) {
+    static const size_t N       = 4;
+    static const size_t PAY_LEN = 256;
 
     uct_cxi_am_recv_ctx ctx[N];
     for (size_t i = 0; i < N; i++) {
@@ -245,23 +245,24 @@ UCS_TEST_P(test_cxi_am, am_bcopy_multiple)
     uct_ep_h ep = sender().ep(0);
 
     for (size_t i = 0; i < N; i++) {
-        struct { uint8_t fill; size_t len; } arg = {
-            static_cast<uint8_t>(0xD0 + i), PAY_LEN
-        };
+        struct {
+            uint8_t fill;
+            size_t  len;
+        } arg     = {static_cast<uint8_t>(0xD0 + i), PAY_LEN};
         auto pack = [](void *dst, void *a) -> size_t {
-            auto *p = static_cast<decltype(arg) *>(a);
+            auto *p = static_cast<decltype(arg)*>(a);
             memset(dst, p->fill, p->len);
             return p->len;
         };
 
-        ssize_t ret = uct_ep_am_bcopy(ep, static_cast<uint8_t>(10 + i),
-                                      +pack, &arg, 0);
+        ssize_t ret = uct_ep_am_bcopy(ep, static_cast<uint8_t>(10 + i), +pack,
+                                      &arg, 0);
         ASSERT_EQ(static_cast<ssize_t>(PAY_LEN), ret)
                 << "bcopy " << i << " pack returned wrong length";
     }
 
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
-    bool all_fired = false;
+    bool all_fired      = false;
     while (!all_fired && ucs_get_time() < deadline) {
         uct_iface_progress(sender().iface());
         uct_iface_progress(receiver().iface());
@@ -305,13 +306,12 @@ UCS_TEST_P(test_cxi_am, am_bcopy_multiple)
  * Header and payload are contiguous (same registered buffer) — tests
  * the fast path (single DMA from header pointer).
  */
-UCS_TEST_P(test_cxi_am, am_zcopy_single)
-{
-    static const uint8_t  AM_ID    = 20;
-    static const uint64_t HEADER   = 0xABCD1234DEAD5678ULL;
-    static const size_t   HDR_LEN  = sizeof(uint64_t);
-    static const size_t   PAY_LEN  = 4096;
-    static const uint8_t  PAY_FILL = 0xE7;
+UCS_TEST_P(test_cxi_am, am_zcopy_single) {
+    static const uint8_t AM_ID    = 20;
+    static const uint64_t HEADER  = 0xABCD1234DEAD5678ULL;
+    static const size_t HDR_LEN   = sizeof(uint64_t);
+    static const size_t PAY_LEN   = 4096;
+    static const uint8_t PAY_FILL = 0xE7;
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
@@ -332,8 +332,8 @@ UCS_TEST_P(test_cxi_am, am_zcopy_single)
     iov.stride = 0;
     iov.count  = 1;
 
-    ucs_status_t st = uct_ep_am_zcopy(ep, AM_ID, buf.data(), HDR_LEN,
-                                       &iov, 1, 0, NULL);
+    ucs_status_t st = uct_ep_am_zcopy(ep, AM_ID, buf.data(), HDR_LEN, &iov, 1,
+                                      0, NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
 
     poll_am(ep, ctx);
@@ -354,11 +354,10 @@ UCS_TEST_P(test_cxi_am, am_zcopy_single)
  * Send multiple am_zcopy messages with 8-byte headers + distinct payloads.
  * Header and payload are contiguous per message (fast path).
  */
-UCS_TEST_P(test_cxi_am, am_zcopy_multiple)
-{
-    static const size_t  N       = 4;
-    static const size_t  HDR_LEN = sizeof(uint64_t);
-    static const size_t  PAY_LEN = 1024;
+UCS_TEST_P(test_cxi_am, am_zcopy_multiple) {
+    static const size_t N       = 4;
+    static const size_t HDR_LEN = sizeof(uint64_t);
+    static const size_t PAY_LEN = 1024;
 
     uct_cxi_am_recv_ctx ctx[N];
     for (size_t i = 0; i < N; i++) {
@@ -387,15 +386,14 @@ UCS_TEST_P(test_cxi_am, am_zcopy_multiple)
         iov.stride = 0;
         iov.count  = 1;
 
-        ucs_status_t st = uct_ep_am_zcopy(ep,
-                                           static_cast<uint8_t>(21 + i),
-                                           bufs[i].data(), HDR_LEN,
-                                           &iov, 1, 0, NULL);
+        ucs_status_t st = uct_ep_am_zcopy(ep, static_cast<uint8_t>(21 + i),
+                                          bufs[i].data(), HDR_LEN, &iov, 1, 0,
+                                          NULL);
         ASSERT_EQ(UCS_INPROGRESS, st) << "zcopy " << i << " failed";
     }
 
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
-    bool all_fired = false;
+    bool all_fired      = false;
     while (!all_fired && ucs_get_time() < deadline) {
         uct_iface_progress(sender().iface());
         uct_iface_progress(receiver().iface());
@@ -439,11 +437,10 @@ UCS_TEST_P(test_cxi_am, am_zcopy_multiple)
  * cmd.header_data, UCT_CXI_AM_HDR_FLAG is set, and the receiver prepends
  * header_data before the payload in the ME buffer.
  */
-UCS_TEST_P(test_cxi_am, am_zcopy_noncontiguous_header)
-{
-    static const uint8_t  AM_ID    = 25;
-    static const size_t   PAY_LEN  = 2048;
-    static const uint8_t  PAY_FILL = 0xBB;
+UCS_TEST_P(test_cxi_am, am_zcopy_noncontiguous_header) {
+    static const uint8_t AM_ID    = 25;
+    static const size_t PAY_LEN   = 2048;
+    static const uint8_t PAY_FILL = 0xBB;
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
@@ -465,8 +462,8 @@ UCS_TEST_P(test_cxi_am, am_zcopy_noncontiguous_header)
     iov.stride = 0;
     iov.count  = 1;
 
-    ucs_status_t st = uct_ep_am_zcopy(ep, AM_ID, &hdr, sizeof(hdr),
-                                       &iov, 1, 0, NULL);
+    ucs_status_t st = uct_ep_am_zcopy(ep, AM_ID, &hdr, sizeof(hdr), &iov, 1, 0,
+                                      NULL);
     ASSERT_EQ(UCS_INPROGRESS, st);
 
     poll_am(ep, ctx);
@@ -496,13 +493,13 @@ UCS_TEST_P(test_cxi_am, am_zcopy_noncontiguous_header)
  * and would hide a misrouted event -- to check that each event lands on the
  * queue it belongs to and none on the other.
  */
-UCS_TEST_P(test_cxi_am, eq_split_routing)
-{
+UCS_TEST_P(test_cxi_am, eq_split_routing) {
     static const uint8_t AM_ID = 6;
-    static const size_t  LEN   = 64;
+    static const size_t LEN    = 64;
 
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
-    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(), uct_cxi_iface_t);
+    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
+                                             uct_cxi_iface_t);
 
     ASSERT_NE(siface->tx_eq.evtq->eqn, siface->rx_eq.evtq->eqn)
             << "TX and RX must be distinct hardware queues";
@@ -521,7 +518,7 @@ UCS_TEST_P(test_cxi_am, eq_split_routing)
     }
 #endif
 
-    auto pack = [](void *dst, void *) -> size_t {
+    auto pack = [](void *dst, void*) -> size_t {
         memset(dst, 0x77, LEN);
         return LEN;
     };
@@ -529,8 +526,8 @@ UCS_TEST_P(test_cxi_am, eq_split_routing)
               uct_ep_am_bcopy(ep, AM_ID, +pack, NULL, 0));
 
     /* The message must show up as a PUT on the receiver's RX queue. */
-    bool        got_put  = false;
-    ucs_time_t  deadline = ucs_get_time() + ucs_time_from_sec(2.0);
+    bool got_put        = false;
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(2.0);
     while (!got_put && (ucs_get_time() < deadline)) {
         const union c_event *ev;
         while ((ev = cxi_eq_get_event(riface->rx_eq.evtq)) != NULL) {
@@ -563,13 +560,13 @@ UCS_TEST_P(test_cxi_am, eq_split_routing)
  * receiver's queue read directly, so no handler runs and nothing is
  * interpreted on the way.
  */
-UCS_TEST_P(test_cxi_am, match_bits_high_bits_delivered)
-{
+UCS_TEST_P(test_cxi_am, match_bits_high_bits_delivered) {
     static const uint64_t HIGH_PATTERN = 0xA5C3965A3CE1D2B4ULL & ~0x7fULL;
     static const uint64_t MATCH_BITS   = HIGH_PATTERN | 0x03 /* am_id */;
 
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
-    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(), uct_cxi_iface_t);
+    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
+                                             uct_cxi_iface_t);
 
     cxi_connect(sender(), 0, receiver());
     uct_cxi_ep_t *cep = ucs_derived_of(sender().ep(0), uct_cxi_ep_t);
@@ -584,15 +581,15 @@ UCS_TEST_P(test_cxi_am, match_bits_high_bits_delivered)
     }
     {
         struct c_idc_msg_hdr hdr = {};
-        hdr.dfa        = cep->dfa_am;
-        hdr.match_bits = MATCH_BITS;
+        hdr.dfa                  = cep->dfa_am;
+        hdr.match_bits           = MATCH_BITS;
         ASSERT_EQ(0, cxi_cq_emit_idc_msg(siface->tx.cmdq, &hdr, &payload,
                                          sizeof(payload)));
     }
     cxi_cq_ring(siface->tx.cmdq);
 
-    bool       got      = false;
-    uint64_t   received = 0;
+    bool got            = false;
+    uint64_t received   = 0;
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
     while (!got && (ucs_get_time() < deadline)) {
         const union c_event *ev;
@@ -621,16 +618,15 @@ UCS_TEST_P(test_cxi_am, match_bits_high_bits_delivered)
  * count them as outstanding from the send until the ACK is processed, which
  * ep_flush waits for.
  */
-UCS_TEST_P(test_cxi_am, am_short_tracked_until_ack)
-{
+UCS_TEST_P(test_cxi_am, am_short_tracked_until_ack) {
     static const uint8_t AM_ID = 7;
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
 
     cxi_connect(sender(), 0, receiver());
-    uct_ep_h         ep     = sender().ep(0);
-    uct_cxi_ep_t    *cep    = ucs_derived_of(ep, uct_cxi_ep_t);
+    uct_ep_h ep             = sender().ep(0);
+    uct_cxi_ep_t *cep       = ucs_derived_of(ep, uct_cxi_ep_t);
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
 
     uint8_t payload[16] = {};
@@ -649,7 +645,8 @@ UCS_TEST_P(test_cxi_am, am_short_tracked_until_ack)
 }
 
 /**
- * An ep destroyed while sends are in flight is not freed under them.
+ * An ep destroyed while sends are in flight, whose destroy does not wait for
+ * them (see tx.ep_drain_sec), is not freed under them.
  *
  * A send's completion finds its ep through a pointer stored in the command,
  * so freeing the ep at uct_ep_destroy() would leave that completion a dangling
@@ -658,15 +655,14 @@ UCS_TEST_P(test_cxi_am, am_short_tracked_until_ack)
  * itself; it is the clean run (and a valgrind run, where available) that shows
  * the completion did not touch freed memory.
  */
-UCS_TEST_P(test_cxi_am, ep_destroy_with_am_short_in_flight)
-{
+UCS_TEST_P(test_cxi_am, ep_destroy_with_am_short_in_flight) {
     static const uint8_t AM_ID = 8;
 
     uct_cxi_am_recv_ctx ctx = {false, {}};
     set_am_handler(AM_ID, &ctx);
 
     cxi_connect(sender(), 0, receiver());
-    uct_cxi_ep_t    *cep    = ucs_derived_of(sender().ep(0), uct_cxi_ep_t);
+    uct_cxi_ep_t *cep       = ucs_derived_of(sender().ep(0), uct_cxi_ep_t);
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
 
     uint8_t payload[16] = {};
@@ -674,6 +670,7 @@ UCS_TEST_P(test_cxi_am, ep_destroy_with_am_short_in_flight)
                                   sizeof(payload)));
     ASSERT_EQ(1u, siface->tx.outstanding);
 
+    siface->tx.ep_drain_sec = 0;
     sender().destroy_ep(0);
     EXPECT_EQ(1u, cep->destroyed) << "the ep must outlive its in-flight send";
     EXPECT_EQ(1u, kh_size(&siface->tx.zombie_eps))
@@ -721,7 +718,11 @@ struct ring_wrap_rx_t {
     unsigned bad;
 };
 
-enum { RING_WRAP_SHORT, RING_WRAP_BCOPY, RING_WRAP_ZCOPY };
+enum {
+    RING_WRAP_SHORT,
+    RING_WRAP_BCOPY,
+    RING_WRAP_ZCOPY
+};
 
 static const size_t RING_WRAP_MAX = 8192;
 
@@ -752,8 +753,8 @@ static inline uint8_t ring_wrap_zcopy_byte(size_t k)
 static void ring_wrap_check_seq(ring_wrap_rx_t *rx, const void *data,
                                 size_t length, size_t (*payload_len)(unsigned))
 {
-    const uint8_t *p   = static_cast<const uint8_t*>(data);
-    uint64_t       seq = 0;
+    const uint8_t *p = static_cast<const uint8_t*>(data);
+    uint64_t seq     = 0;
 
     if (length < sizeof(seq)) {
         rx->bad++;
@@ -777,8 +778,8 @@ static void ring_wrap_check_seq(ring_wrap_rx_t *rx, const void *data,
 static size_t (*const ring_wrap_short_len_fn)(unsigned) = ring_wrap_short_len;
 static size_t (*const ring_wrap_bcopy_len_fn)(unsigned) = ring_wrap_bcopy_len;
 
-static ucs_status_t ring_wrap_short_handler(void *arg, void *data,
-                                            size_t length, unsigned flags)
+static ucs_status_t
+ring_wrap_short_handler(void *arg, void *data, size_t length, unsigned flags)
 {
     ring_wrap_rx_t *rx = static_cast<ring_wrap_rx_t*>(arg);
 
@@ -787,8 +788,8 @@ static ucs_status_t ring_wrap_short_handler(void *arg, void *data,
     return UCS_OK;
 }
 
-static ucs_status_t ring_wrap_bcopy_handler(void *arg, void *data,
-                                            size_t length, unsigned flags)
+static ucs_status_t
+ring_wrap_bcopy_handler(void *arg, void *data, size_t length, unsigned flags)
 {
     ring_wrap_rx_t *rx = static_cast<ring_wrap_rx_t*>(arg);
 
@@ -798,11 +799,11 @@ static ucs_status_t ring_wrap_bcopy_handler(void *arg, void *data,
 }
 
 /* am_zcopy messages are payload only, byte k being a function of k. */
-static ucs_status_t ring_wrap_zcopy_handler(void *arg, void *data,
-                                            size_t length, unsigned flags)
+static ucs_status_t
+ring_wrap_zcopy_handler(void *arg, void *data, size_t length, unsigned flags)
 {
     ring_wrap_rx_t *rx = static_cast<ring_wrap_rx_t*>(arg);
-    const uint8_t  *p  = static_cast<const uint8_t*>(data);
+    const uint8_t *p   = static_cast<const uint8_t*>(data);
 
     rx->received[RING_WRAP_ZCOPY]++;
     if ((length == 0) || (length > RING_WRAP_MAX)) {
@@ -827,7 +828,7 @@ struct ring_wrap_pack_t {
 static size_t ring_wrap_pack(void *dest, void *arg)
 {
     const ring_wrap_pack_t *a = static_cast<const ring_wrap_pack_t*>(arg);
-    uint8_t                *p = static_cast<uint8_t*>(dest);
+    uint8_t *p                = static_cast<uint8_t*>(dest);
 
     memcpy(p, &a->seq, sizeof(a->seq));
     for (size_t k = 0; k < a->payload_len; k++) {
@@ -845,11 +846,10 @@ static size_t ring_wrap_pack(void *dest, void *arg)
  * would be left holding a message that does not fit: that one is lost (the
  * sender and the receiver both report the failure, which fails this test).
  */
-UCS_TEST_P(test_cxi_am_small_ring, ring_wraps)
-{
+UCS_TEST_P(test_cxi_am_small_ring, ring_wraps) {
     static const unsigned PER_KIND = 1000;
-    ring_wrap_rx_t        rx       = {{0, 0, 0}, 0};
-    unsigned              sent[3]  = {0, 0, 0};
+    ring_wrap_rx_t rx              = {{0, 0, 0}, 0};
+    unsigned sent[3]               = {0, 0, 0};
 
     ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), 1,
                                            ring_wrap_short_handler, &rx, 0));
@@ -867,12 +867,12 @@ UCS_TEST_P(test_cxi_am_small_ring, ring_wraps)
     uct_mem_h memh = reg(sender(), zbuf.data(), zbuf.size());
 
     std::vector<uint8_t> shortbuf(256);
-    ucs_time_t           deadline = ucs_get_time() + ucs_time_from_sec(60.0);
-    unsigned             i;
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(60.0);
+    unsigned i;
 
     for (i = 0; (i < 3 * PER_KIND) && (ucs_get_time() < deadline);) {
-        unsigned     kind = i % 3;
-        unsigned     seq  = i / 3;
+        unsigned kind = i % 3;
+        unsigned seq  = i / 3;
         ucs_status_t st;
 
         if (kind == RING_WRAP_SHORT) {
@@ -884,8 +884,7 @@ UCS_TEST_P(test_cxi_am_small_ring, ring_wraps)
             st = uct_ep_am_short(ep, 1, seq, shortbuf.data(), len);
         } else if (kind == RING_WRAP_BCOPY) {
             ring_wrap_pack_t arg = {seq, ring_wrap_bcopy_len(seq)};
-            ssize_t          res = uct_ep_am_bcopy(ep, 2, ring_wrap_pack, &arg,
-                                                   0);
+            ssize_t res = uct_ep_am_bcopy(ep, 2, ring_wrap_pack, &arg, 0);
 
             st = (res >= 0) ? UCS_OK : (ucs_status_t)res;
         } else {
@@ -909,22 +908,22 @@ UCS_TEST_P(test_cxi_am_small_ring, ring_wraps)
     }
     ASSERT_EQ(3 * PER_KIND, i) << "could not send everything in time";
 
-    auto all_in = [&]() {
+    auto all_in      = [&]() {
         return (rx.received[RING_WRAP_SHORT] == sent[RING_WRAP_SHORT]) &&
-               (rx.received[RING_WRAP_BCOPY] == sent[RING_WRAP_BCOPY]) &&
-               (rx.received[RING_WRAP_ZCOPY] == sent[RING_WRAP_ZCOPY]);
+                    (rx.received[RING_WRAP_BCOPY] == sent[RING_WRAP_BCOPY]) &&
+                    (rx.received[RING_WRAP_ZCOPY] == sent[RING_WRAP_ZCOPY]);
     };
     ucs_time_t until = ucs_get_time() + ucs_time_from_sec(30.0);
     while (!all_in() && (ucs_get_time() < until)) {
         uct_iface_progress(sender().iface());
         uct_iface_progress(receiver().iface());
     }
-    ASSERT_TRUE(all_in())
-            << "short " << rx.received[RING_WRAP_SHORT] << "/"
-            << sent[RING_WRAP_SHORT] << " bcopy "
-            << rx.received[RING_WRAP_BCOPY] << "/" << sent[RING_WRAP_BCOPY]
-            << " zcopy " << rx.received[RING_WRAP_ZCOPY] << "/"
-            << sent[RING_WRAP_ZCOPY];
+    ASSERT_TRUE(all_in()) << "short " << rx.received[RING_WRAP_SHORT] << "/"
+                          << sent[RING_WRAP_SHORT] << " bcopy "
+                          << rx.received[RING_WRAP_BCOPY] << "/"
+                          << sent[RING_WRAP_BCOPY] << " zcopy "
+                          << rx.received[RING_WRAP_ZCOPY] << "/"
+                          << sent[RING_WRAP_ZCOPY];
     EXPECT_EQ(0u, rx.bad) << "messages that arrived damaged";
 
     flush_ep(sender(), ep);
@@ -955,8 +954,8 @@ public:
         test_cxi_am_base::init();
     }
 
-    static ucs_status_t count_handler(void *arg, void *data, size_t length,
-                                      unsigned flags)
+    static ucs_status_t
+    count_handler(void *arg, void *data, size_t length, unsigned flags)
     {
         (*static_cast<unsigned*>(arg))++;
         return UCS_OK;
@@ -979,8 +978,7 @@ public:
 
 const uint8_t test_cxi_am_rx_growth::AM_ID;
 
-UCS_TEST_P(test_cxi_am_rx_growth, queue_doubles_before_it_fills)
-{
+UCS_TEST_P(test_cxi_am_rx_growth, queue_doubles_before_it_fills) {
     uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
                                              uct_cxi_iface_t);
     unsigned received       = 0;
@@ -1010,7 +1008,7 @@ UCS_TEST_P(test_cxi_am_rx_growth, queue_doubles_before_it_fills)
 
     /* Reading it starts the resize; the hardware switches buffers after some
      * more events. */
-    unsigned extra  = 0;
+    unsigned extra      = 0;
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
     while ((received < burst) && (ucs_get_time() < deadline)) {
         uct_iface_progress(receiver().iface());
@@ -1026,8 +1024,9 @@ UCS_TEST_P(test_cxi_am_rx_growth, queue_doubles_before_it_fills)
     }
 
     EXPECT_EQ(2 * before, riface->rx_eq.num_events)
-            << "the queue did not grow (resizing " << riface->rx_eq.grow.resizing
-            << ") after " << extra << " more messages";
+            << "the queue did not grow (resizing "
+            << riface->rx_eq.grow.resizing << ") after " << extra
+            << " more messages";
     EXPECT_FALSE(riface->rx_eq.grow.resizing);
     EXPECT_FALSE(cxi_eq_get_drops(riface->rx_eq.evtq));
 

@@ -132,19 +132,25 @@ err_peers:
     return status;
 }
 
+static void uct_cxi_peer_release(uct_cxi_fc_iface_t *fc, uct_cxi_peer_t *peer)
+{
+    if (peer->conn != NULL) {
+        ucs_wtimer_remove(&fc->twheel, &peer->conn->timer);
+    }
+    ucs_wtimer_remove(&fc->twheel, &peer->stall_timer);
+    ucs_free(peer);
+}
+
 void uct_cxi_fc_cleanup(uct_cxi_iface_t *iface)
 {
     uct_cxi_fc_iface_t *fc = &iface->fc;
-    uct_cxi_peer_t *peer;
+    khiter_t iter;
 
-    kh_foreach_value(&fc->peers, peer, {
-        if (peer->conn != NULL) {
-            ucs_wtimer_remove(&fc->twheel, &peer->conn->timer);
+    for (iter = kh_begin(&fc->peers); iter != kh_end(&fc->peers); ++iter) {
+        if (kh_exist(&fc->peers, iter)) {
+            uct_cxi_peer_release(fc, kh_value(&fc->peers, iter));
         }
-        ucs_wtimer_remove(&fc->twheel, &peer->stall_timer);
-        ucs_free(peer);
-    })
-        ;
+    }
     kh_destroy_inplace(uct_cxi_peer_hash, &fc->peers);
 
     /* Handshakes still going at close are not leaks. */
@@ -229,7 +235,7 @@ ucs_status_t uct_cxi_fc_reserve_slow(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
         /* Handshake in flight: the pending queue waits for the CREP, which
          * resumes it (uct_cxi_peer_connected). */
         iface->tx.credit_block = 1;
-        return UCS_ERR_NO_RESOURCE;
+        return uct_cxi_ep_no_resource(ep);
     }
 }
 
@@ -712,8 +718,7 @@ void uct_cxi_peer_connect(uct_cxi_iface_t *iface, uct_cxi_peer_t *peer)
  */
 static void uct_cxi_peer_stall_timer(ucs_wtimer_t *timer)
 {
-    uct_cxi_peer_t *peer   = ucs_container_of(timer, uct_cxi_peer_t,
-                                              stall_timer);
+    uct_cxi_peer_t *peer = ucs_container_of(timer, uct_cxi_peer_t, stall_timer);
     uct_cxi_iface_t *iface = peer->iface;
     ucs_time_t delay       = ucs_time_from_usec(UCT_CXI_FC_STALL_BASE_US);
     unsigned shift;

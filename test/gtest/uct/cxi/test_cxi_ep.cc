@@ -17,7 +17,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_rma.h"
@@ -36,7 +36,8 @@
  * Inherits the two-entity setup from test_cxi_rma_base.  No additional
  * state is needed for pure lifecycle tests.
  */
-class test_cxi_ep : public test_cxi_rma_base {};
+class test_cxi_ep : public test_cxi_rma_base {
+};
 
 
 /* -------------------------------------------------------------------------
@@ -47,8 +48,7 @@ class test_cxi_ep : public test_cxi_rma_base {};
 /**
  * Verify that an EP can be created to the receiver's iface and destroyed.
  */
-UCS_TEST_P(test_cxi_ep, ep_create_destroy)
-{
+UCS_TEST_P(test_cxi_ep, ep_create_destroy) {
     cxi_connect(sender(), 0, receiver());
 
     uct_ep_h ep = sender().ep(0);
@@ -60,11 +60,10 @@ UCS_TEST_P(test_cxi_ep, ep_create_destroy)
 /**
  * Verify that ep_flush returns UCS_OK immediately when no sends are posted.
  */
-UCS_TEST_P(test_cxi_ep, ep_flush_empty)
-{
+UCS_TEST_P(test_cxi_ep, ep_flush_empty) {
     cxi_connect(sender(), 0, receiver());
 
-    uct_ep_h     ep     = sender().ep(0);
+    uct_ep_h ep         = sender().ep(0);
     ucs_status_t status = uct_ep_flush(ep, 0, NULL);
 
     ASSERT_EQ(UCS_OK, status)
@@ -81,9 +80,9 @@ public:
     static const size_t SIZE = 64;
 
     struct flush_comp {
-        uct_completion_t     comp;
-        test_cxi_ep_flush   *test;
-        int                  done;
+        uct_completion_t      comp;
+        test_cxi_ep_flush     *test;
+        int                   done;
         std::function<void()> on_done;
     };
 
@@ -99,7 +98,8 @@ public:
         m_memh = reg(receiver(), m_dst.data(), SIZE);
         ASSERT_NE(static_cast<uct_mem_h>(nullptr), m_memh);
 
-        std::string rkey_buf = pack_rkey(receiver(), m_memh, m_dst.data(), SIZE);
+        std::string rkey_buf = pack_rkey(receiver(), m_memh, m_dst.data(),
+                                         SIZE);
         ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
                                       &m_rkey));
     }
@@ -155,8 +155,8 @@ public:
 
 protected:
     std::vector<uint8_t> m_dst;
-    uct_mem_h            m_memh;
-    uct_rkey_bundle_t    m_rkey;
+    uct_mem_h m_memh;
+    uct_rkey_bundle_t m_rkey;
 };
 
 /**
@@ -164,8 +164,7 @@ protected:
  * flight, both complete, each exactly once. (A second flush used to take the
  * place of the first, which was then never told.)
  */
-UCS_TEST_P(test_cxi_ep_flush, concurrent_flushes_all_complete)
-{
+UCS_TEST_P(test_cxi_ep_flush, concurrent_flushes_all_complete) {
     flush_comp a, b;
     init_comp(a);
     init_comp(b);
@@ -197,16 +196,15 @@ UCS_TEST_P(test_cxi_ep_flush, concurrent_flushes_all_complete)
  * A completion that sends more and flushes again leaves that flush waiting for
  * its own sends: it is neither lost nor completed with the batch it came from.
  */
-UCS_TEST_P(test_cxi_ep_flush, flush_from_a_completion)
-{
+UCS_TEST_P(test_cxi_ep_flush, flush_from_a_completion) {
     flush_comp first, second;
     init_comp(first);
     init_comp(second);
 
     first.on_done = [&]() {
         post_puts(4);
-        ASSERT_EQ(UCS_INPROGRESS, uct_ep_flush(sender().ep(0), 0,
-                                               &second.comp));
+        ASSERT_EQ(UCS_INPROGRESS,
+                  uct_ep_flush(sender().ep(0), 0, &second.comp));
         EXPECT_EQ(0, second.done);
     };
 
@@ -215,7 +213,8 @@ UCS_TEST_P(test_cxi_ep_flush, flush_from_a_completion)
 
     ASSERT_TRUE(progress_until([&]() {
         return (first.done > 0) && (second.done > 0);
-    })) << "first " << first.done << ", second " << second.done;
+    })) << "first "
+        << first.done << ", second " << second.done;
     EXPECT_EQ(1, first.done);
     EXPECT_EQ(1, second.done);
     EXPECT_EQ(0u, ucs_derived_of(sender().ep(0), uct_cxi_ep_t)->outstanding);
@@ -225,14 +224,13 @@ UCS_TEST_P(test_cxi_ep_flush, flush_from_a_completion)
  * The interface keeps no flush completion: it says so, nothing is left
  * waiting, and without one it is polled as before.
  */
-UCS_TEST_P(test_cxi_ep_flush, iface_flush_needs_no_completion)
-{
+UCS_TEST_P(test_cxi_ep_flush, iface_flush_needs_no_completion) {
     flush_comp a;
     init_comp(a);
 
     post_puts(4);
-    EXPECT_EQ(UCS_ERR_UNSUPPORTED, uct_iface_flush(sender().iface(), 0,
-                                                   &a.comp));
+    EXPECT_EQ(UCS_ERR_UNSUPPORTED,
+              uct_iface_flush(sender().iface(), 0, &a.comp));
 
     ASSERT_TRUE(progress_until([&]() {
         return uct_iface_flush(sender().iface(), 0, NULL) == UCS_OK;
@@ -244,8 +242,7 @@ UCS_TEST_P(test_cxi_ep_flush, iface_flush_needs_no_completion)
  * A flush still waiting for the sends of an endpoint that was destroyed is
  * dropped with the interface, not leaked.
  */
-UCS_TEST_P(test_cxi_ep_flush, destroyed_ep_with_a_flush_waiting)
-{
+UCS_TEST_P(test_cxi_ep_flush, destroyed_ep_with_a_flush_waiting) {
     flush_comp a;
     init_comp(a);
 
@@ -258,8 +255,28 @@ UCS_TEST_P(test_cxi_ep_flush, destroyed_ep_with_a_flush_waiting)
     ucs_time_t until = ucs_get_time() + ucs_time_from_msec(50);
     while (ucs_get_time() < until) {
     }
+    ucs_derived_of(sender().iface(), uct_cxi_iface_t)->tx.ep_drain_sec = 0;
     sender().destroy_ep(0);
     EXPECT_EQ(0, a.done);
+}
+
+/**
+ * uct_ep_destroy waits for the sends of the endpoint: when it returns they have
+ * completed, and so has a flush waiting for them, so the user may release its
+ * buffers. Nothing is left for the progress loop to finish.
+ */
+UCS_TEST_P(test_cxi_ep_flush, destroy_completes_sends_and_flush) {
+    flush_comp a;
+    init_comp(a);
+    uct_cxi_iface_t *iface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+
+    post_puts(4);
+    ASSERT_EQ(UCS_INPROGRESS, uct_ep_flush(sender().ep(0), 0, &a.comp));
+
+    sender().destroy_ep(0);
+    EXPECT_EQ(1, a.done);
+    EXPECT_EQ(0u, iface->tx.outstanding);
+    EXPECT_EQ(0u, kh_size(&iface->tx.zombie_eps));
 }
 
 const size_t test_cxi_ep_flush::SIZE;

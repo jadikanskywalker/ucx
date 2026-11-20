@@ -16,7 +16,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 /* The page table headers are not C++ safe: declare them before anything else
@@ -70,11 +70,11 @@ int test_cxi_md::env_svc_id(unsigned dev_id) const
         return -1;
     }
 
-    int      svc_id = -1;
-    unsigned idx    = 0;
+    int svc_id   = -1;
+    unsigned idx = 0;
 
     for (char *tok = strtok(dup, ","); tok != NULL;
-         tok = strtok(NULL, ","), idx++) {
+         tok       = strtok(NULL, ","), idx++) {
         if (idx == dev_id) {
             svc_id = atoi(tok);
             break;
@@ -121,13 +121,13 @@ int test_cxi_md::membership_svc_id(struct cxil_dev *dev,
                                    uint16_t *vni_out) const
 {
     struct cxil_svc_list *svc_list;
-    struct cxi_svc_desc  *desc;
-    uid_t                 uid = geteuid();
-    gid_t                 gid = getegid();
-    int                   found_uid = -1;
-    int                   found_gid = -1;
-    int                   found_unrestricted = -1;
-    int                   i, j;
+    struct cxi_svc_desc *desc;
+    uid_t uid              = geteuid();
+    gid_t gid              = getegid();
+    int found_uid          = -1;
+    int found_gid          = -1;
+    int found_unrestricted = -1;
+    int i, j;
 
     if (cxil_get_svc_list(dev, &svc_list) != 0) {
         return -1;
@@ -149,8 +149,7 @@ int test_cxi_md::membership_svc_id(struct cxil_dev *dev,
 
         for (j = 0; j < CXI_SVC_MAX_MEMBERS; j++) {
             if ((desc->members[j].type == CXI_SVC_MEMBER_UID) &&
-                (desc->members[j].svc_member.uid == uid) &&
-                (found_uid == -1)) {
+                (desc->members[j].svc_member.uid == uid) && (found_uid == -1)) {
                 found_uid = i;
             } else if ((desc->members[j].type == CXI_SVC_MEMBER_GID) &&
                        (desc->members[j].svc_member.gid == gid) &&
@@ -203,8 +202,7 @@ ucs_status_t test_cxi_md::dereg_mem(uct_mem_h memh)
  * Verify that the device descriptor fields are populated from real hardware
  * after md_open calls cxil_open_device and cxil_alloc_lni.
  */
-UCS_TEST_P(test_cxi_md, device_info)
-{
+UCS_TEST_P(test_cxi_md, device_info) {
     const uct_cxi_md_t &m = cxi_md();
 
     /* Name must match the MD name supplied by the test parameter. */
@@ -227,8 +225,7 @@ UCS_TEST_P(test_cxi_md, device_info)
  * The transport's device is a system device of its own, found from the PCI
  * address of the NIC, named after it and on the NUMA node sysfs reports for it.
  */
-UCS_TEST_P(test_cxi_md, sys_device)
-{
+UCS_TEST_P(test_cxi_md, sys_device) {
     const struct cxil_devinfo &info = cxi_md().cxi_dev->info;
     uct_tl_resource_desc_t *resources;
     unsigned num_resources;
@@ -253,8 +250,10 @@ UCS_TEST_P(test_cxi_md, sys_device)
         EXPECT_EQ(info.pci_device, bus_id.slot);
         EXPECT_EQ(info.pci_function, bus_id.function);
 
-        snprintf(path, sizeof(path), "/sys/bus/pci/devices/%04x:%02x:%02x.%x/"
-                 "numa_node", info.pci_domain, info.pci_bus, info.pci_device,
+        snprintf(path, sizeof(path),
+                 "/sys/bus/pci/devices/%04x:%02x:%02x.%x/"
+                 "numa_node",
+                 info.pci_domain, info.pci_bus, info.pci_device,
                  info.pci_function);
         f = fopen(path, "r");
         if ((f != NULL) && (fscanf(f, "%d", &numa_node) == 1) &&
@@ -278,11 +277,10 @@ UCS_TEST_P(test_cxi_md, sys_device)
  * launcher doesn't set those vars -- that's the other valid path, covered
  * by lni_credentials_membership_fallback below.
  */
-UCS_TEST_P(test_cxi_md, lni_credentials)
-{
-    const uct_cxi_md_t &m  = cxi_md();
-    int                 exp_svc = env_svc_id(m.device.dev_id);
-    uint16_t            exp_vni = env_vni();
+UCS_TEST_P(test_cxi_md, lni_credentials) {
+    const uct_cxi_md_t &m = cxi_md();
+    int exp_svc           = env_svc_id(m.device.dev_id);
+    uint16_t exp_vni      = env_vni();
 
     if (exp_svc < 0) {
         UCS_TEST_SKIP_R("SLINGSHOT_SVC_IDS missing or too short");
@@ -292,7 +290,7 @@ UCS_TEST_P(test_cxi_md, lni_credentials)
     }
 
     EXPECT_EQ((uint32_t)exp_svc, m.svc_id);
-    EXPECT_EQ(exp_vni,           m.vni);
+    EXPECT_EQ(exp_vni, m.vni);
 
     /* A successfully allocated LNI always has a non-zero kernel-assigned ID. */
     EXPECT_NE(0u, m.cxi_lni->id);
@@ -310,8 +308,7 @@ UCS_TEST_P(test_cxi_md, lni_credentials)
  * uct_cxi_get_rgroup_vni's fallback branch deterministically without
  * needing to save/restore via unsetenv.
  */
-UCS_TEST_P(test_cxi_md, lni_credentials_membership_fallback)
-{
+UCS_TEST_P(test_cxi_md, lni_credentials_membership_fallback) {
     ucs::scoped_setenv no_svc("SLINGSHOT_SVC_IDS", "");
     ucs::scoped_setenv no_vni("SLINGSHOT_VNIS", "");
 
@@ -322,9 +319,9 @@ UCS_TEST_P(test_cxi_md, lni_credentials_membership_fallback)
          * an expected side effect of forcing the fallback path this way,
          * not a bug; suppress it so it doesn't fail the test. */
         scoped_log_handler hide_warn(hide_warns_logger);
-        UCS_TEST_CREATE_HANDLE(uct_md_h, fallback_md, uct_md_close,
-                               uct_md_open, GetParam().component,
-                               GetParam().md_name.c_str(), m_md_config);
+        UCS_TEST_CREATE_HANDLE(uct_md_h, fallback_md, uct_md_close, uct_md_open,
+                               GetParam().component, GetParam().md_name.c_str(),
+                               m_md_config);
     }
 
     const uct_cxi_md_t &m = *ucs_derived_of((uct_md_h)fallback_md,
@@ -332,10 +329,11 @@ UCS_TEST_P(test_cxi_md, lni_credentials_membership_fallback)
     EXPECT_NE(0u, m.cxi_lni->id);
 
     /* Cross-check against an independent re-implementation of the same
-     * UID > GID > unrestricted priority selection uct_cxi_find_svc_by_membership
-     * uses, rather than just checking md_open didn't crash. */
+     * UID > GID > unrestricted priority selection
+     * uct_cxi_find_svc_by_membership uses, rather than just checking md_open
+     * didn't crash. */
     uint16_t expected_vni;
-    int      expected_svc = membership_svc_id(m.cxi_dev, &expected_vni);
+    int expected_svc = membership_svc_id(m.cxi_dev, &expected_vni);
 
     ASSERT_GE(expected_svc, 0) << "no matching/unrestricted service available "
                                   "for this process's uid/gid";
@@ -347,11 +345,10 @@ UCS_TEST_P(test_cxi_md, lni_credentials_membership_fallback)
  * Register a small (4 KB) host buffer and deregister it.
  * Validates the basic cxil_map / cxil_unmap round-trip.
  */
-UCS_TEST_P(test_cxi_md, reg_small)
-{
-    static const size_t  size = 4 * UCS_KBYTE;
+UCS_TEST_P(test_cxi_md, reg_small) {
+    static const size_t size = 4 * UCS_KBYTE;
     std::vector<uint8_t> buf(size);
-    uct_mem_h            memh;
+    uct_mem_h memh;
 
     ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), size, &memh));
     EXPECT_TRUE(memh != UCT_MEM_HANDLE_NULL);
@@ -366,11 +363,10 @@ UCS_TEST_P(test_cxi_md, reg_small)
  * Register a large (4 MB) host buffer — exercises multi-page pinning
  * and verifies the ATU mapping covers the full range.
  */
-UCS_TEST_P(test_cxi_md, reg_large)
-{
-    static const size_t  size = 4 * UCS_MBYTE;
+UCS_TEST_P(test_cxi_md, reg_large) {
+    static const size_t size = 4 * UCS_MBYTE;
     std::vector<uint8_t> buf(size);
-    uct_mem_h            memh;
+    uct_mem_h memh;
 
     ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), size, &memh));
     EXPECT_TRUE(memh != UCT_MEM_HANDLE_NULL);
@@ -391,22 +387,21 @@ UCS_TEST_P(test_cxi_md, reg_large)
  * nid is no longer packed in the rkey — the initiator EP obtains it from
  * the peer's device_addr at connect time.
  */
-UCS_TEST_P(test_cxi_md, rkey_pack)
-{
-    static const size_t  size = UCS_MBYTE;
+UCS_TEST_P(test_cxi_md, rkey_pack) {
+    static const size_t size = UCS_MBYTE;
     std::vector<uint8_t> buf(size);
-    uct_mem_h            memh;
+    uct_mem_h memh;
 
     ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), size, &memh));
 
-    std::string               rkey_buf(md_attr().rkey_packed_size, '\0');
+    std::string rkey_buf(md_attr().rkey_packed_size, '\0');
     uct_md_mkey_pack_params_t pack_params;
     pack_params.field_mask = 0;
     ASSERT_UCS_OK(uct_md_mkey_pack_v2(md(), memh, buf.data(), size,
                                       &pack_params, &rkey_buf[0]));
 
-    const uct_cxi_rkey_t *rkey =
-            reinterpret_cast<const uct_cxi_rkey_t *>(rkey_buf.data());
+    const uct_cxi_rkey_t *rkey = reinterpret_cast<const uct_cxi_rkey_t*>(
+            rkey_buf.data());
 
     EXPECT_NE((uint64_t)0, rkey->iova);
 
@@ -423,15 +418,14 @@ UCS_TEST_P(test_cxi_md, rkey_pack)
  * (cast to uintptr_t).  We cast it back to verify the fields survived the
  * serialisation round-trip intact.
  */
-UCS_TEST_P(test_cxi_md, rkey_roundtrip)
-{
-    static const size_t  size = UCS_KBYTE;
+UCS_TEST_P(test_cxi_md, rkey_roundtrip) {
+    static const size_t size = UCS_KBYTE;
     std::vector<uint8_t> buf(size);
-    uct_mem_h            memh;
+    uct_mem_h memh;
 
     ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), size, &memh));
 
-    std::string               rkey_buf(md_attr().rkey_packed_size, '\0');
+    std::string rkey_buf(md_attr().rkey_packed_size, '\0');
     uct_md_mkey_pack_params_t pack_params;
     pack_params.field_mask = 0;
     ASSERT_UCS_OK(uct_md_mkey_pack_v2(md(), memh, buf.data(), size,
@@ -440,15 +434,14 @@ UCS_TEST_P(test_cxi_md, rkey_roundtrip)
     uct_rkey_bundle_t bundle;
     ASSERT_UCS_OK(uct_rkey_unpack(GetParam().component, &rkey_buf[0], &bundle));
 
-    const uct_cxi_rkey_t *unpacked =
-            reinterpret_cast<const uct_cxi_rkey_t *>(
-                    reinterpret_cast<void *>((uintptr_t)bundle.rkey));
+    const uct_cxi_rkey_t *unpacked = reinterpret_cast<const uct_cxi_rkey_t*>(
+            reinterpret_cast<void*>((uintptr_t)bundle.rkey));
 
     /* Verify both fields survived the pack → unpack round-trip intact. */
-    const uct_cxi_rkey_t *packed =
-            reinterpret_cast<const uct_cxi_rkey_t *>(rkey_buf.data());
+    const uct_cxi_rkey_t *packed = reinterpret_cast<const uct_cxi_rkey_t*>(
+            rkey_buf.data());
     EXPECT_EQ(packed->iova, unpacked->iova);
-    EXPECT_EQ(packed->lac,  unpacked->lac);
+    EXPECT_EQ(packed->lac, unpacked->lac);
 
     EXPECT_UCS_OK(uct_rkey_release(GetParam().component, &bundle));
 
@@ -463,10 +456,8 @@ UCS_TEST_P(test_cxi_md, rkey_roundtrip)
  * uct_cxi_md_query.  These control how UCX upper layers interact with
  * the CXI memory domain.
  */
-UCS_TEST_P(test_cxi_md, md_query_flags)
-{
-    const uint64_t required = UCT_MD_FLAG_REG      |
-                              UCT_MD_FLAG_NEED_MEMH |
+UCS_TEST_P(test_cxi_md, md_query_flags) {
+    const uint64_t required = UCT_MD_FLAG_REG | UCT_MD_FLAG_NEED_MEMH |
                               UCT_MD_FLAG_NEED_RKEY;
 
     EXPECT_EQ(required, md_attr().flags & required);
@@ -480,38 +471,40 @@ UCS_TEST_P(test_cxi_md, md_query_flags)
  * Registration-cache overlap test.
  *
  * Register a large (2 MB) buffer, then register a 512 KB sub-range that falls
- * entirely inside the first registration.  Because the rcache merges overlapping
- * VA ranges into a single region, both calls must return memh pointers that
- * alias the same uct_cxi_rcache_region_t, i.e. both point into the same region.
- * Specifically, both memh values must be equal (same embedded memh address).
+ * entirely inside the first registration.  Because the rcache merges
+ * overlapping VA ranges into a single region, both calls must return memh
+ * pointers that alias the same uct_cxi_rcache_region_t, i.e. both point into
+ * the same region. Specifically, both memh values must be equal (same embedded
+ * memh address).
  *
  * The test is skipped when the rcache is disabled (e.g. UCX_CXI_RCACHE=no).
  */
-UCS_TEST_P(test_cxi_md, rcache_overlap_shared_region)
-{
+UCS_TEST_P(test_cxi_md, rcache_overlap_shared_region) {
     if (cxi_md().rcache == NULL) {
         UCS_TEST_SKIP_R("registration cache not enabled");
     }
 
-    static const size_t  big_size   = 2 * UCS_MBYTE;
-    static const size_t  sub_size   = 512 * UCS_KBYTE;
+    static const size_t big_size = 2 * UCS_MBYTE;
+    static const size_t sub_size = 512 * UCS_KBYTE;
     std::vector<uint8_t> buf(big_size);
-    uct_mem_h            memh_big;
-    uct_mem_h            memh_sub;
+    uct_mem_h memh_big;
+    uct_mem_h memh_sub;
 
     /* Register the large region. */
-    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), big_size, &memh_big));
+    ASSERT_UCS_OK(
+            reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), big_size, &memh_big));
     EXPECT_TRUE(memh_big != UCT_MEM_HANDLE_NULL);
 
     /* Register a sub-range entirely inside the large region.  The rcache must
      * extend (or reuse) the existing region — the returned memh must be the
      * same pointer because it is the embedded field of the same region. */
-    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA,
-                          buf.data() + UCS_KBYTE, sub_size, &memh_sub));
+    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data() + UCS_KBYTE,
+                          sub_size, &memh_sub));
     EXPECT_EQ(memh_big, memh_sub)
             << "rcache should return the same region for an overlapping range";
 
-    /* Release both references.  The region must survive until the second put. */
+    /* Release both references.  The region must survive until the second
+     * put. */
     EXPECT_UCS_OK(dereg_mem(memh_big));
     EXPECT_UCS_OK(dereg_mem(memh_sub));
 }
@@ -525,17 +518,16 @@ UCS_TEST_P(test_cxi_md, rcache_overlap_shared_region)
  * handle.  A third registration after releasing both must succeed cleanly,
  * confirming the unmap/remap cycle is correct.
  */
-UCS_TEST_P(test_cxi_md, rcache_refcount)
-{
+UCS_TEST_P(test_cxi_md, rcache_refcount) {
     if (cxi_md().rcache == NULL) {
         UCS_TEST_SKIP_R("registration cache not enabled");
     }
 
-    static const size_t  size = UCS_MBYTE;
+    static const size_t size = UCS_MBYTE;
     std::vector<uint8_t> buf(size);
-    uct_mem_h            memh1;
-    uct_mem_h            memh2;
-    uct_mem_h            memh3;
+    uct_mem_h memh1;
+    uct_mem_h memh2;
+    uct_mem_h memh3;
 
     /* First registration — cache miss, cxil_map is called. */
     ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), size, &memh1));
@@ -549,7 +541,7 @@ UCS_TEST_P(test_cxi_md, rcache_refcount)
     EXPECT_UCS_OK(dereg_mem(memh1));
 
     /* Verify the region is still usable by packing its rkey. */
-    std::string               rkey_buf(md_attr().rkey_packed_size, '\0');
+    std::string rkey_buf(md_attr().rkey_packed_size, '\0');
     uct_md_mkey_pack_params_t pack_params;
     pack_params.field_mask = 0;
     EXPECT_UCS_OK(uct_md_mkey_pack_v2(md(), memh2, buf.data(), size,
@@ -573,24 +565,23 @@ UCS_TEST_P(test_cxi_md, rcache_refcount)
  * that two distinct buffer registrations produce different handle pointers yet
  * embed the same cxi_md pointer, and that both dereg calls succeed.
  */
-UCS_TEST_P(test_cxi_md, ats_shared_memh)
-{
+UCS_TEST_P(test_cxi_md, ats_shared_memh) {
     if (cxi_md().ats_md == NULL) {
         UCS_TEST_SKIP_R("ATS not enabled");
     }
 
     std::vector<uint8_t> buf1(UCS_KBYTE), buf2(UCS_KBYTE);
-    uct_mem_h            memh1, memh2;
+    uct_mem_h memh1, memh2;
 
-    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf1.data(), buf1.size(),
-                          &memh1));
-    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf2.data(), buf2.size(),
-                          &memh2));
+    ASSERT_UCS_OK(
+            reg_mem(UCT_MD_MEM_ACCESS_RMA, buf1.data(), buf1.size(), &memh1));
+    ASSERT_UCS_OK(
+            reg_mem(UCT_MD_MEM_ACCESS_RMA, buf2.data(), buf2.size(), &memh2));
 
-    const uct_cxi_mem_handle_t *mh1 =
-            static_cast<const uct_cxi_mem_handle_t *>(memh1);
-    const uct_cxi_mem_handle_t *mh2 =
-            static_cast<const uct_cxi_mem_handle_t *>(memh2);
+    const uct_cxi_mem_handle_t *mh1 = static_cast<const uct_cxi_mem_handle_t*>(
+            memh1);
+    const uct_cxi_mem_handle_t *mh2 = static_cast<const uct_cxi_mem_handle_t*>(
+            memh2);
 
     EXPECT_EQ(mh1->cxi_md, mh2->cxi_md)
             << "ATS mode: all handles must share the same scalable cxi_md";
@@ -615,26 +606,26 @@ UCS_TEST_P(test_cxi_md, ats_shared_memh)
  *
  * Verify both fields match the raw ats_md values.
  */
-UCS_TEST_P(test_cxi_md, ats_rkey_iova)
-{
+UCS_TEST_P(test_cxi_md, ats_rkey_iova) {
     if (cxi_md().ats_md == NULL) {
         UCS_TEST_SKIP_R("ATS not enabled");
     }
 
     std::vector<uint8_t> buf(UCS_KBYTE);
-    uct_mem_h            memh;
+    uct_mem_h memh;
 
-    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), buf.size(), &memh));
+    ASSERT_UCS_OK(
+            reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), buf.size(), &memh));
 
-    std::string               rkey_buf(md_attr().rkey_packed_size, '\0');
+    std::string rkey_buf(md_attr().rkey_packed_size, '\0');
     uct_md_mkey_pack_params_t pack_params;
     pack_params.field_mask = 0;
     ASSERT_UCS_OK(uct_md_mkey_pack_v2(md(), memh, buf.data(), buf.size(),
                                       &pack_params, &rkey_buf[0]));
 
-    const uct_cxi_rkey_t *rkey =
-            reinterpret_cast<const uct_cxi_rkey_t *>(rkey_buf.data());
-    const struct cxi_md  *ats  = cxi_md().ats_md;
+    const uct_cxi_rkey_t *rkey = reinterpret_cast<const uct_cxi_rkey_t*>(
+            rkey_buf.data());
+    const struct cxi_md *ats   = cxi_md().ats_md;
 
     /* rkey.iova is iova_offset = ats_md->iova (base_VA = 0 for ATS). */
     EXPECT_EQ((uint64_t)ats->iova, rkey->iova);
@@ -644,14 +635,13 @@ UCS_TEST_P(test_cxi_md, ats_rkey_iova)
 }
 
 
-
 /**
  * Device memory. Registrations of it go through the same cache as host memory,
  * and freeing a device buffer (cudaFree, hipFree) is not an unmap, so the cache
- * has to be told about it by the memory-type free event; otherwise the region of
- * a freed buffer stays cached and is handed out again for whatever is allocated
- * at that address next, with the NIC still mapped to the pages of the old
- * buffer. The dmabuf comes from the memory domain that owns the memory
+ * has to be told about it by the memory-type free event; otherwise the region
+ * of a freed buffer stays cached and is handed out again for whatever is
+ * allocated at that address next, with the NIC still mapped to the pages of
+ * the old buffer. The dmabuf comes from the memory domain that owns the memory
  * (cuda_copy, rocm_copy), as UCP does it.
  */
 class test_cxi_md_device : public test_cxi_md {
@@ -729,26 +719,26 @@ protected:
 
     /* Register \a buf on the CXI memory domain with a dmabuf of it from
      * \a owner, and release it again. */
-    void reg_and_release(uct_md_h owner, mem_buffer &buf,
-                         ucs_memory_type_t mem_type)
+    void
+    reg_and_release(uct_md_h owner, mem_buffer &buf, ucs_memory_type_t mem_type)
     {
         uct_md_mem_attr_t mem_attr = {};
-        mem_attr.field_mask = UCT_MD_MEM_ATTR_FIELD_MEM_TYPE |
-                              UCT_MD_MEM_ATTR_FIELD_BASE_ADDRESS |
-                              UCT_MD_MEM_ATTR_FIELD_DMABUF_FD |
-                              UCT_MD_MEM_ATTR_FIELD_DMABUF_OFFSET;
-        ASSERT_UCS_OK(uct_md_mem_query(owner, buf.ptr(), buf.size(),
-                                       &mem_attr));
+        mem_attr.field_mask        = UCT_MD_MEM_ATTR_FIELD_MEM_TYPE |
+                                     UCT_MD_MEM_ATTR_FIELD_BASE_ADDRESS |
+                                     UCT_MD_MEM_ATTR_FIELD_DMABUF_FD |
+                                     UCT_MD_MEM_ATTR_FIELD_DMABUF_OFFSET;
+        ASSERT_UCS_OK(
+                uct_md_mem_query(owner, buf.ptr(), buf.size(), &mem_attr));
 
         uct_md_mem_reg_params_t reg_params = {};
-        reg_params.field_mask    = UCT_MD_MEM_REG_FIELD_FLAGS |
-                                   UCT_MD_MEM_REG_FIELD_MEM_TYPE |
-                                   UCT_MD_MEM_REG_FIELD_DMABUF_FD |
-                                   UCT_MD_MEM_REG_FIELD_DMABUF_OFFSET;
-        reg_params.flags         = UCT_MD_MEM_ACCESS_RMA;
-        reg_params.mem_type      = mem_type;
-        reg_params.dmabuf_fd     = mem_attr.dmabuf_fd;
-        reg_params.dmabuf_offset = mem_attr.dmabuf_offset;
+        reg_params.field_mask              = UCT_MD_MEM_REG_FIELD_FLAGS |
+                                             UCT_MD_MEM_REG_FIELD_MEM_TYPE |
+                                             UCT_MD_MEM_REG_FIELD_DMABUF_FD |
+                                             UCT_MD_MEM_REG_FIELD_DMABUF_OFFSET;
+        reg_params.flags                   = UCT_MD_MEM_ACCESS_RMA;
+        reg_params.mem_type                = mem_type;
+        reg_params.dmabuf_fd               = mem_attr.dmabuf_fd;
+        reg_params.dmabuf_offset           = mem_attr.dmabuf_offset;
 
         uct_mem_h memh;
         ucs_status_t status = uct_md_mem_reg_v2(md(), buf.ptr(), buf.size(),
@@ -759,8 +749,7 @@ protected:
     }
 };
 
-UCS_TEST_P(test_cxi_md_device, freed_buffer_is_dropped_from_the_cache)
-{
+UCS_TEST_P(test_cxi_md_device, freed_buffer_is_dropped_from_the_cache) {
     if (cxi_md().rcache == NULL) {
         UCS_TEST_SKIP_R("rcache disabled");
     }

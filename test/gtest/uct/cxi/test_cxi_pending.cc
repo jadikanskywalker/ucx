@@ -22,7 +22,7 @@
  */
 
 #ifdef HAVE_CONFIG_H
-#  include "config.h"
+#include "config.h"
 #endif
 
 #include "test_cxi_rma.h"
@@ -86,12 +86,11 @@ protected:
      * Flood ep_put_zcopy until op_pool is exhausted.  Returns the number of
      * successful sends before the first UCS_ERR_NO_RESOURCE.
      */
-    size_t exhaust_op_pool(uct_ep_h ep, uint64_t remote_addr,
-                           uct_rkey_t rkey)
+    size_t exhaust_op_pool(uct_ep_h ep, uint64_t remote_addr, uct_rkey_t rkey)
     {
-        uct_iov_t    iov = src_iov();
+        uct_iov_t iov = src_iov();
         ucs_status_t status;
-        size_t       sent = 0;
+        size_t sent = 0;
 
         /* POOL_CAP + a small margin: if this returns UCS_INPROGRESS past
          * POOL_CAP sends, TX_OP_MAX_BUFS did not apply — treat as a test bug,
@@ -106,7 +105,7 @@ protected:
         return sent;
     }
 
-    uint64_t  m_src[1];
+    uint64_t m_src[1];
     uct_mem_h m_src_memh = UCT_MEM_HANDLE_NULL;
 };
 
@@ -122,11 +121,11 @@ namespace {
 
 struct pending_ctx {
     uct_pending_req_t req;
-    volatile bool      fired;
-    uct_ep_h            ep;
-    uct_iov_t           iov;
-    uint64_t            remote_addr;
-    uct_rkey_t          rkey;
+    volatile bool     fired;
+    uct_ep_h          ep;
+    uct_iov_t         iov;
+    uint64_t          remote_addr;
+    uct_rkey_t        rkey;
 };
 
 ucs_status_t pending_retry_cb(uct_pending_req_t *self)
@@ -152,8 +151,7 @@ ucs_status_t pending_retry_cb(uct_pending_req_t *self)
  * verify it does NOT fire immediately, then drain via iface_progress and
  * verify the arbiter dispatch in iface_progress() retries and delivers it.
  */
-UCS_TEST_P(test_cxi_pending, pending_add_retries_after_pool_exhaustion)
-{
+UCS_TEST_P(test_cxi_pending, pending_add_retries_after_pool_exhaustion) {
     uint64_t target = 0;
 
     cxi_connect(sender(), 0, receiver());
@@ -169,8 +167,8 @@ UCS_TEST_P(test_cxi_pending, pending_add_retries_after_pool_exhaustion)
     size_t sent = exhaust_op_pool(ep, (uint64_t)(uintptr_t)&target,
                                   rkey_bundle.rkey);
     ASSERT_LE(sent, POOL_CAP)
-            << "op_pool accepted more sends than TX_OP_MAX_BUFS="
-            << POOL_CAP << " — pool cap did not apply";
+            << "op_pool accepted more sends than TX_OP_MAX_BUFS=" << POOL_CAP
+            << " — pool cap did not apply";
     ASSERT_GT(sent, 0u) << "op_pool rejected the very first send";
 
     pending_ctx ctx;
@@ -207,10 +205,9 @@ UCS_TEST_P(test_cxi_pending, pending_add_retries_after_pool_exhaustion)
  * exhausted, verify all of them eventually fire in order as resources free
  * up across successive iface_progress() calls.
  */
-UCS_TEST_P(test_cxi_pending, pending_add_multiple_requests_drain_in_order)
-{
+UCS_TEST_P(test_cxi_pending, pending_add_multiple_requests_drain_in_order) {
     static const size_t N = 6;
-    uint64_t             target = 0;
+    uint64_t target       = 0;
 
     cxi_connect(sender(), 0, receiver());
     uct_ep_h ep = sender().ep(0);
@@ -237,7 +234,7 @@ UCS_TEST_P(test_cxi_pending, pending_add_multiple_requests_drain_in_order)
     }
 
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
-    bool all_fired = false;
+    bool all_fired      = false;
     while (!all_fired && (ucs_get_time() < deadline)) {
         uct_iface_progress(sender().iface());
         uct_iface_progress(receiver().iface());
@@ -257,6 +254,91 @@ UCS_TEST_P(test_cxi_pending, pending_add_multiple_requests_drain_in_order)
     dereg(receiver(), target_memh);
 }
 
+namespace {
+
+struct pending_flush_ctx {
+    uct_pending_req_t req;
+    uct_ep_h          ep;
+    uct_completion_t  comp;
+    volatile bool     fired;
+};
+
+ucs_status_t pending_flush_cb(uct_pending_req_t *self)
+{
+    pending_flush_ctx *ctx = ucs_container_of(self, pending_flush_ctx, req);
+    ucs_status_t status;
+
+    status = uct_ep_flush(ctx->ep, 0, &ctx->comp);
+    if (status == UCS_ERR_NO_RESOURCE) {
+        return status;
+    }
+
+    if (status == UCS_OK) {
+        --ctx->comp.count;
+    }
+
+    ctx->fired = true;
+    return UCS_OK;
+}
+
+} // namespace
+
+/**
+ * A flush queued on the pending queue with another request behind it runs when
+ * it reaches the head: the request behind it must not make it retry forever.
+ */
+UCS_TEST_P(test_cxi_pending, pending_flush_with_request_behind_it) {
+    uint64_t target = 0;
+
+    cxi_connect(sender(), 0, receiver());
+    uct_ep_h ep = sender().ep(0);
+
+    uct_mem_h target_memh = reg(receiver(), &target, sizeof(target));
+    std::string rkey_buf  = pack_rkey(receiver(), target_memh, &target,
+                                      sizeof(target));
+    uct_rkey_bundle_t rkey_bundle;
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
+
+    exhaust_op_pool(ep, (uint64_t)(uintptr_t)&target, rkey_bundle.rkey);
+
+    pending_flush_ctx flush_ctx;
+    flush_ctx.ep          = ep;
+    flush_ctx.fired       = false;
+    /* Count 2 and a NULL callback: the flush completes at 1, as in
+     * test_flush.cc. */
+    flush_ctx.comp.count  = 2;
+    flush_ctx.comp.status = UCS_OK;
+    flush_ctx.comp.func   = NULL;
+    flush_ctx.req.func    = pending_flush_cb;
+    ASSERT_UCS_OK(uct_ep_pending_add(ep, &flush_ctx.req, 0));
+
+    pending_ctx put_ctx;
+    put_ctx.fired       = false;
+    put_ctx.ep          = ep;
+    put_ctx.iov         = src_iov();
+    put_ctx.remote_addr = (uint64_t)(uintptr_t)&target;
+    put_ctx.rkey        = rkey_bundle.rkey;
+    put_ctx.req.func    = pending_retry_cb;
+    ASSERT_UCS_OK(uct_ep_pending_add(ep, &put_ctx.req, 0));
+
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+    while ((!flush_ctx.fired || !put_ctx.fired || (flush_ctx.comp.count > 1)) &&
+           (ucs_get_time() < deadline)) {
+        uct_iface_progress(sender().iface());
+        uct_iface_progress(receiver().iface());
+    }
+
+    EXPECT_TRUE(flush_ctx.fired) << "queued flush did not run within 5 s";
+    EXPECT_TRUE(put_ctx.fired) << "request behind the flush did not run";
+    EXPECT_EQ(1, flush_ctx.comp.count) << "queued flush did not complete";
+
+    flush_ep(sender(), ep);
+
+    uct_rkey_release(GetParam()->component, &rkey_bundle);
+    dereg(receiver(), target_memh);
+}
+
 
 /* -------------------------------------------------------------------------
  * pending_purge
@@ -267,7 +349,7 @@ namespace {
 
 void purge_flag_cb(uct_pending_req_t *self, void *arg)
 {
-    bool *purged = static_cast<bool *>(arg);
+    bool *purged = static_cast<bool*>(arg);
     *purged      = true;
 }
 
@@ -279,8 +361,7 @@ void purge_flag_cb(uct_pending_req_t *self, void *arg)
  * exactly once and that the original send callback never fires afterward,
  * even once resources do free up.
  */
-UCS_TEST_P(test_cxi_pending, pending_purge_removes_queued_request)
-{
+UCS_TEST_P(test_cxi_pending, pending_purge_removes_queued_request) {
     uint64_t target = 0;
 
     cxi_connect(sender(), 0, receiver());
@@ -330,8 +411,7 @@ UCS_TEST_P(test_cxi_pending, pending_purge_removes_queued_request)
  * uct_cxi_ep_pending_purge with an internal warn-callback; correctness here
  * is "no crash / no leak", observable indirectly via clean entity teardown.
  */
-UCS_TEST_P(test_cxi_pending, pending_purged_on_ep_destroy)
-{
+UCS_TEST_P(test_cxi_pending, pending_purged_on_ep_destroy) {
     uint64_t target = 0;
 
     cxi_connect(sender(), 0, receiver());
@@ -375,10 +455,9 @@ UCS_TEST_P(test_cxi_pending, pending_purged_on_ep_destroy)
      * is destroyed with elements still checked out and reports each one as
      * "not returned to mpool". */
     {
-        uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(),
-                                                 uct_cxi_iface_t);
-        ucs_time_t       drain_deadline = ucs_get_time() +
-                                          ucs_time_from_sec(5.0);
+        uct_cxi_iface_t *siface   = ucs_derived_of(sender().iface(),
+                                                   uct_cxi_iface_t);
+        ucs_time_t drain_deadline = ucs_get_time() + ucs_time_from_sec(5.0);
 
         while ((siface->tx.outstanding > 0) &&
                (ucs_get_time() < drain_deadline)) {
