@@ -502,7 +502,8 @@ protected:
     tcp,                     \
     UCT_TEST_MM_TLS,         \
     cma,                     \
-    knem
+    knem,                    \
+    cxi
 
 #define UCT_TEST_CUDA_MEM_TYPE_TLS \
     cuda_copy,              \
