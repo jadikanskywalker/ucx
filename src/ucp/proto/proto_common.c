@@ -557,6 +557,15 @@ ucp_proto_common_filter_min_frag(const ucp_proto_init_params_t *params,
         return 0;
     }
 
+    /* The header of an AM zero-copy send must fit the transport's limit */
+    if ((common_params->send_op == UCT_EP_OP_AM_ZCOPY) &&
+        (common_params->hdr_size > iface_attr->cap.am.max_hdr)) {
+        ucs_trace("%s: am_zcopy max header %zu is less than header size %zu",
+                  lane_desc, iface_attr->cap.am.max_hdr,
+                  common_params->hdr_size);
+        return 0;
+    }
+
     ucp_proto_common_get_frag_size(common_params, iface_attr, lane,
                                    &tl_min_frag, &tl_max_frag);
 
