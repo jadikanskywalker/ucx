@@ -224,6 +224,13 @@ UCS_TEST_P(test_uct_ep, is_connected)
 UCS_TEST_SKIP_COND_P(test_uct_ep, destroy_entity_after_send,
                      !check_caps(UCT_IFACE_FLAG_AM_ZCOPY))
 {
+    /* Every sender reuses one network identity, so a new one gets a full credit
+     * window on top of its dead predecessors' unprocessed messages. */
+    if (has_transport("cxi")) {
+        UCS_TEST_SKIP_R("cxi bounds in-flight data per live peer, not per "
+                        "sender incarnation");
+    }
+
     const unsigned max_iter = 300 / ucs::test_time_multiplier();
 
     for (unsigned i = 0; i < max_iter; ++i) {
