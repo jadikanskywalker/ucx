@@ -2920,6 +2920,18 @@ uct_cxi_tag_held_matches(uct_cxi_iface_t *iface, uct_tag_t tag, uct_tag_t mask)
     return 0;
 }
 
+/* \a ctx is posted and not force-cancelled (priv is garbage before the first
+ * post, so trust it only if that slot holds ctx). */
+static int uct_cxi_tag_ctx_posted(uct_cxi_iface_t *iface,
+                                  uct_tag_context_t *ctx)
+{
+    unsigned slot = ((uct_cxi_tag_ctx_priv_t*)ctx->priv)->slot;
+
+    return (slot < iface->tag.max_outstanding) &&
+           (iface->tag.ctx[slot] == ctx) &&
+           !iface->tag.cancel_ctx[slot].force;
+}
+
 ucs_status_t uct_cxi_iface_tag_recv_zcopy(uct_iface_h tl_iface, uct_tag_t tag,
                                           uct_tag_t tag_mask,
                                           const uct_iov_t *iov, size_t iovcnt,
@@ -2939,6 +2951,11 @@ ucs_status_t uct_cxi_iface_tag_recv_zcopy(uct_iface_h tl_iface, uct_tag_t tag,
      * Exactly fills UCT_TAG_PRIV_LEN with recv_addr added: catch growth here.
      */
     UCS_STATIC_ASSERT(sizeof(uct_cxi_tag_ctx_priv_t) <= UCT_TAG_PRIV_LEN);
+
+    /* A second slot would overwrite priv->slot of the first. */
+    if (ucs_unlikely(uct_cxi_tag_ctx_posted(iface, ctx))) {
+        return UCS_ERR_ALREADY_EXISTS;
+    }
 
     if (ucs_unlikely(iface->tag.free_count == 0)) {
         return UCS_ERR_EXCEEDS_LIMIT;

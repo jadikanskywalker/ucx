@@ -614,6 +614,60 @@ UCS_TEST_P(test_cxi_tag, cancel_force) {
     dereg(receiver(), rx_memh);
 }
 
+/* A posted receive, or one cancelled without force, is refused a second slot
+ * (it would overwrite priv->slot); a force-cancelled or completed one is not. */
+UCS_TEST_P(test_cxi_tag, repost_of_a_posted_receive_is_refused) {
+    static const uct_tag_t TAG  = 0x99AABBCCDDEEFF00ULL;
+    static const size_t PAY_LEN = 16;
+
+    std::vector<uint8_t> rx_buf(PAY_LEN, 0);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), PAY_LEN);
+
+    uct_cxi_tag_recv_ctx rctx;
+    init_recv_ctx(rctx);
+
+    uct_iov_t iov;
+    iov.buffer = rx_buf.data();
+    iov.length = PAY_LEN;
+    iov.memh   = rx_memh;
+    iov.stride = 0;
+    iov.count  = 1;
+
+    auto post = [&]() {
+        return uct_iface_tag_recv_zcopy(receiver().iface(), TAG, UCS_MASK(64),
+                                        &iov, 1, &rctx.super);
+    };
+
+    /* A lambda, so a failed ASSERT still reaches the dereg below. */
+    auto check = [&]() {
+        ASSERT_UCS_OK(post());
+        ASSERT_EQ(UCS_ERR_ALREADY_EXISTS, post());
+
+        /* force=1: the receive is gone, post it again at once. */
+        ASSERT_UCS_OK(
+                uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 1));
+        ASSERT_UCS_OK(post());
+
+        /* force=0: still posted until completed_cb. */
+        ASSERT_UCS_OK(
+                uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 0));
+        ASSERT_EQ(UCS_ERR_ALREADY_EXISTS, post());
+
+        poll_until(rctx.completed);
+        EXPECT_EQ(UCS_ERR_CANCELED, rctx.status);
+
+        init_recv_ctx(rctx);
+        ASSERT_UCS_OK(post());
+        ASSERT_UCS_OK(
+                uct_iface_tag_recv_cancel(receiver().iface(), &rctx.super, 0));
+        poll_until(rctx.completed);
+        EXPECT_EQ(UCS_ERR_CANCELED, rctx.status);
+    };
+
+    check();
+    dereg(receiver(), rx_memh);
+}
+
 
 /* -------------------------------------------------------------------------
  * Forced race: SEARCH_AND_DELETE vs. a real APPEND's search-on-append
