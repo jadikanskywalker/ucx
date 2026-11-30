@@ -542,6 +542,13 @@ void uct_cxi_ep_flush_notify(uct_cxi_ep_t *ep, ucs_status_t status);
 void uct_cxi_iface_ep_drain(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep,
                             double timeout_sec);
 
+/**
+ * Retire the restricted-short completions that have arrived, without invoking
+ * callbacks, to make room after a send was refused for a full TX window.
+ * Returns 1 if the send can be retried.
+ */
+int uct_cxi_iface_tx_reap(uct_cxi_iface_t *iface);
+
 /** Drop the flushes of \a ep without completing them (the iface is closing). */
 void uct_cxi_ep_flush_discard(uct_cxi_ep_t *ep);
 

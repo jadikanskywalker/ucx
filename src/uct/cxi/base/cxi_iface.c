@@ -2269,6 +2269,57 @@ uct_cxi_iface_poll_tx(uct_cxi_iface_t *iface)
     return n;
 }
 
+/*
+ * Make room for a send refused for a full TX window: consume the ACKs of
+ * restricted shorts (RMA, atomics) that have arrived, down to half the window,
+ * without invoking callbacks. Stops at the first other event, at an ep with a
+ * flush waiting, or when nothing has arrived. Returns whether the send can be
+ * retried.
+ */
+int uct_cxi_iface_tx_reap(uct_cxi_iface_t *iface)
+{
+    uct_cxi_eq_t *eq = &iface->tx_eq;
+    unsigned limit   = iface->tx.max_inflight / 2;
+    unsigned n       = 0;
+    const union c_event *event;
+    uint64_t user_ptr;
+    uct_cxi_ep_t *ep;
+
+    if (!uct_cxi_iface_tx_blocked(iface, NULL)) {
+        return 0;
+    }
+
+    while (iface->tx.outstanding >= limit) {
+        event = cxi_eq_peek_event(eq->evtq);
+        if (event == NULL) {
+            break;
+        }
+
+        user_ptr = event->init_short.user_ptr;
+        ep       = (uct_cxi_ep_t*)(uintptr_t)(user_ptr &
+                                              UCT_CXI_USER_PTR_PTR_MASK &
+                                              ~UCT_CXI_USER_PTR_SHORT);
+        if (!(UCS_BIT(event->hdr.event_type) & UCT_CXI_TX_EVENT_MASK) ||
+            ((user_ptr & (UCT_CXI_USER_PTR_SHORT | UCT_CXI_USER_PTR_TAG |
+                          UCT_CXI_USER_PTR_CTRL |
+                          UCT_CXI_USER_PTR_CREDITED)) !=
+             UCT_CXI_USER_PTR_SHORT) ||
+            !ucs_queue_is_empty(&ep->flush_q)) {
+            break;
+        }
+
+        cxi_eq_next_event(eq->evtq);
+        uct_cxi_iface_handle_tx_event(iface, event);
+        n++;
+    }
+
+    if (n > 0) {
+        uct_cxi_eq_ack(eq, n);
+    }
+
+    return !uct_cxi_iface_tx_blocked(iface, NULL);
+}
+
 #ifndef UCT_CXI_DISABLE_FC
 /*
  * Control: PTE arrivals. Never grown or disabled: a message that finds the

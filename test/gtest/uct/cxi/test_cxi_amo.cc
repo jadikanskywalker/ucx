@@ -22,6 +22,29 @@
 #include <cstring>
 
 
+/* A refused post goes to uct_ep_pending_add(), as UCP does: BUSY means room was
+ * made and the post is retried at once, otherwise it is queued. */
+struct cxi_amo_pending_req {
+    uct_pending_req_t super;
+    uct_ep_h          ep;
+    uint64_t          addr;
+    uct_rkey_t        rkey;
+    bool              done;
+};
+
+static ucs_status_t cxi_amo_pending_req_func(uct_pending_req_t *self)
+{
+    cxi_amo_pending_req *req = ucs_container_of(self, cxi_amo_pending_req,
+                                                super);
+    ucs_status_t status;
+
+    status    = uct_ep_atomic64_post(req->ep, UCT_ATOMIC_OP_ADD, 1, req->addr,
+                                     req->rkey);
+    req->done = (status == UCS_OK);
+    return status;
+}
+
+
 class test_cxi_amo : public test_cxi_rma_base {
 protected:
     void init() override
@@ -61,6 +84,103 @@ protected:
             st = uct_ep_flush(ep, 0, NULL);
         } while (st == UCS_INPROGRESS && ucs_get_time() < deadline);
         ASSERT_EQ(UCS_OK, st) << "flush timed out";
+    }
+
+    /* More posts than the TX window, through uct_ep_pending_add() */
+    void post_flood()
+    {
+        uint64_t target = 0;
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep = sender().ep(0);
+        rkey_ctx rk = setup_target(&target, sizeof(target));
+        cxi_amo_pending_req req;
+
+        req.super.func = cxi_amo_pending_req_func;
+        req.ep         = ep;
+        req.addr       = (uint64_t)(uintptr_t)&target;
+        req.rkey       = rk.bundle.rkey;
+
+        static const int N = 20000;
+        unsigned num_busy  = 0;
+        for (int i = 0; i < N; i++) {
+            for (;;) {
+                ucs_status_t st = uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1,
+                                                       req.addr, req.rkey);
+                if (st != UCS_ERR_NO_RESOURCE) {
+                    ASSERT_UCS_OK(st);
+                    break;
+                }
+
+                st = uct_ep_pending_add(ep, &req.super, 0);
+                if (st == UCS_ERR_BUSY) {
+                    num_busy++;
+                    continue;
+                }
+
+                ASSERT_UCS_OK(st);
+                req.done = false;
+                while (!req.done) {
+                    uct_iface_progress(sender().iface());
+                    uct_iface_progress(receiver().iface());
+                }
+                break;
+            }
+        }
+        flush_ep(sender(), ep);
+
+        EXPECT_EQ((uint64_t)N, target);
+        EXPECT_GT(num_busy, 0u) << "a refused post should be retried, not queued";
+        teardown_target(rk);
+    }
+
+    /* A flush of the iface, not of an ep, covers the posts too */
+    void post_iface_flush()
+    {
+        uint64_t target = 0;
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep = sender().ep(0);
+        rkey_ctx rk = setup_target(&target, sizeof(target));
+
+        for (int i = 0; i < 300; i++) {
+            ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 2,
+                                               (uint64_t)(uintptr_t)&target,
+                                               rk.bundle.rkey));
+        }
+
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_status_t st;
+        do {
+            uct_iface_progress(sender().iface());
+            st = uct_iface_flush(sender().iface(), 0, NULL);
+        } while ((st == UCS_INPROGRESS) && (ucs_get_time() < deadline));
+        ASSERT_EQ(UCS_OK, st);
+        EXPECT_EQ((uint64_t)600, target);
+        teardown_target(rk);
+    }
+
+    /* Posts, then a fetching op, which rings at once */
+    void post_then_fetch()
+    {
+        uint64_t target = 5, result = 0;
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep = sender().ep(0);
+        rkey_ctx rk = setup_target(&target, sizeof(target));
+
+        for (int i = 0; i < 7; i++) {
+            ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1,
+                                               (uint64_t)(uintptr_t)&target,
+                                               rk.bundle.rkey));
+        }
+        flush_ep(sender(), ep);
+
+        ASSERT_EQ(UCS_INPROGRESS,
+                  uct_ep_atomic64_fetch(ep, UCT_ATOMIC_OP_ADD, 3, &result,
+                                        (uint64_t)(uintptr_t)&target,
+                                        rk.bundle.rkey, NULL));
+        poll_fetch(ep);
+        EXPECT_EQ((uint64_t)12, result);
+        EXPECT_EQ((uint64_t)15, target);
+        teardown_target(rk);
     }
 };
 
@@ -315,6 +435,11 @@ UCS_TEST_P(test_cxi_amo, atomic64_sequential_adds) {
     EXPECT_EQ((uint64_t)N, target) << "100 atomic adds of 1 should give 100";
     teardown_target(rk);
 }
+
+
+UCS_TEST_P(test_cxi_amo, atomic64_post_flood) { post_flood(); }
+UCS_TEST_P(test_cxi_amo, atomic64_post_iface_flush) { post_iface_flush(); }
+UCS_TEST_P(test_cxi_amo, atomic64_post_then_fetch) { post_then_fetch(); }
 
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_amo, cxi)

@@ -190,17 +190,28 @@ uct_cxi_ep_process_pending(ucs_arbiter_t *arbiter, ucs_arbiter_group_t *group,
     return UCS_ARBITER_CB_RESULT_STOP;
 }
 
-/* Always queues: there is no cheap way to probe cmdq, op_pool and desc_pool. */
+/* Queues unless a full TX window was the refusal and completions that have
+ * arrived make room: there is no cheap way to probe cmdq, op_pool and
+ * desc_pool. */
 ucs_status_t
 uct_cxi_ep_pending_add(uct_ep_h tl_ep, uct_pending_req_t *n, unsigned flags)
 {
     uct_cxi_ep_t *ep       = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
 
-    /* Resources are there unless a send was just refused: the caller sends
-     * instead, and only a refusal brings it back here. */
-    if (!ep->no_resource && ucs_arbiter_group_is_empty(&ep->arb_group)) {
-        return UCS_ERR_BUSY;
+    /* BUSY tells the caller to send again instead of queueing. That is only
+     * allowed when no request is queued ahead, to keep the order. */
+    if (ucs_arbiter_group_is_empty(&ep->arb_group)) {
+        /* Resources are there unless a send was just refused. */
+        if (!ep->no_resource) {
+            return UCS_ERR_BUSY;
+        }
+
+        /* Full TX window: make room. */
+        if (uct_cxi_iface_tx_reap(iface)) {
+            ep->no_resource = 0;
+            return UCS_ERR_BUSY;
+        }
     }
 
     uct_pending_req_arb_group_push(&ep->arb_group, n);
