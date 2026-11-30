@@ -150,6 +150,7 @@ uct_cxi_ep_tx_commit(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface)
  */
 static UCS_F_ALWAYS_INLINE void uct_cxi_iface_tx_ring(uct_cxi_iface_t *iface)
 {
+    iface->tx.unrung = 0;
     if (iface->tx.outstanding < iface->tx.ll_limit) {
         cxi_cq_ll_ring(iface->tx.cmdq);
     } else {

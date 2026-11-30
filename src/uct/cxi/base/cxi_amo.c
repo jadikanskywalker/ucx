@@ -85,7 +85,10 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
         return uct_cxi_ep_no_resource(ep);
     }
 
-    uct_cxi_iface_tx_ring(iface);
+    /* A fetching op has a caller waiting for its result: ring at once. */
+    if (fetching || (++iface->tx.unrung >= iface->tx.amo_ring_batch)) {
+        uct_cxi_iface_tx_ring(iface);
+    }
     uct_cxi_ep_tx_commit(ep, iface);
     UCT_TL_EP_STAT_ATOMIC(&ep->super);
     return UCS_OK;

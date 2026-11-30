@@ -68,6 +68,13 @@ static ucs_config_field_t uct_cxi_iface_config_table[] = {
      "Clamped to the RX queue's spare slots.",
      ucs_offsetof(uct_cxi_iface_config_t, eq_ack_batch), UCS_CONFIG_TYPE_UINT},
 
+    {"AMO_RING_BATCH", "1",
+     "Ring the TX command queue once per this many atomic posts; the others\n"
+     "wait until the batch is full or the next progress call. Try 8 if the\n"
+     "application issues many back-to-back atomics (adds about 0.5 us to\n"
+     "single atomic latency).",
+     ucs_offsetof(uct_cxi_iface_config_t, amo_ring_batch), UCS_CONFIG_TYPE_UINT},
+
     UCT_IFACE_MPOOL_CONFIG_FIELDS("BCOPY_", 512, 256, 16mb, 2.0,
                                   "bcopy descriptor",
                                   ucs_offsetof(uct_cxi_iface_config_t,
@@ -1190,6 +1197,9 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
      * UCT_CXI_CMDQ_DEPTH descs (about 2 MB), capped at desc_max_bufs. */
     self->tx.max_bcopy    = config->max_bcopy;
     self->tx.cstate_valid = 0;
+    self->tx.unrung         = 0;
+    self->tx.amo_ring_batch = ucs_min(ucs_max(config->amo_ring_batch, 1u),
+                                      UCT_CXI_CMDQ_DEPTH / 4);
     switch (config->llring_mode) {
     case UCT_CXI_LLRING_NEVER:
         self->tx.ll_limit = 0;
@@ -2289,6 +2299,11 @@ int uct_cxi_iface_tx_reap(uct_cxi_iface_t *iface)
         return 0;
     }
 
+    /* Posts held back for a batch cannot complete. */
+    if (iface->tx.unrung != 0) {
+        uct_cxi_iface_tx_ring(iface);
+    }
+
     while (iface->tx.outstanding >= limit) {
         event = cxi_eq_peek_event(eq->evtq);
         if (event == NULL) {
@@ -2367,6 +2382,10 @@ void uct_cxi_iface_ep_drain(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep,
 {
     ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(timeout_sec);
 
+    if (iface->tx.unrung != 0) {
+        uct_cxi_iface_tx_ring(iface);
+    }
+
     while ((ep->outstanding > 0) && (ucs_get_time() < deadline)) {
         uct_cxi_iface_poll_tx(iface);
     }
@@ -2376,6 +2395,10 @@ static unsigned uct_cxi_iface_progress(uct_iface_h tl_iface)
 {
     uct_cxi_iface_t *iface = ucs_derived_of(tl_iface, uct_cxi_iface_t);
     unsigned n             = 0;
+
+    if (ucs_unlikely(iface->tx.unrung != 0)) {
+        uct_cxi_iface_tx_ring(iface);
+    }
 
 #ifndef UCT_CXI_DISABLE_FC
     /* The control channel first: it depends on nothing in the data path, and

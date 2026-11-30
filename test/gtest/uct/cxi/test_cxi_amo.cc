@@ -442,4 +442,23 @@ UCS_TEST_P(test_cxi_amo, atomic64_post_iface_flush) { post_iface_flush(); }
 UCS_TEST_P(test_cxi_amo, atomic64_post_then_fetch) { post_then_fetch(); }
 
 
+/* -------------------------------------------------------------------------
+ * Posts rung once per UCX_CXI_AMO_RING_BATCH
+ * -------------------------------------------------------------------------
+ */
+
+class test_cxi_amo_batch : public test_cxi_amo {
+protected:
+    void init() override
+    {
+        modify_config("CXI_AMO_RING_BATCH", "8");
+        test_cxi_amo::init();
+    }
+};
+
+UCS_TEST_P(test_cxi_amo_batch, atomic64_post_flood) { post_flood(); }
+UCS_TEST_P(test_cxi_amo_batch, atomic64_post_iface_flush) { post_iface_flush(); }
+UCS_TEST_P(test_cxi_amo_batch, atomic64_post_then_fetch) { post_then_fetch(); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_batch, cxi)
+
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_amo, cxi)
