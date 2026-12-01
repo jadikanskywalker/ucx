@@ -1015,6 +1015,185 @@ UCS_TEST_P(test_cxi_put_short, flood) { burst(4000); }
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_put_short, cxi)
 
+/* -------------------------------------------------------------------------
+ * ep_put_short completed by counting events: an ep that posts back to back
+ * claims a counter, shared with its atomics
+ * -------------------------------------------------------------------------
+ */
+
+class test_cxi_put_short_ct : public test_cxi_put_short {
+protected:
+    uct_cxi_ep_t *cxi_ep(unsigned idx)
+    {
+        return ucs_derived_of(sender().ep(idx), uct_cxi_ep_t);
+    }
+
+    bool has_ct(unsigned idx)
+    {
+        return cxi_ep(idx)->ct != UCT_CXI_CT_NONE;
+    }
+
+    uct_cxi_iface_ct_t *ct_of(unsigned idx)
+    {
+        return &cxi_iface()->tx.ct.slots[cxi_ep(idx)->ct];
+    }
+
+    ucs_status_t flush_status(unsigned idx)
+    {
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_status_t st;
+
+        do {
+            progress();
+            st = uct_ep_flush(sender().ep(idx), 0, NULL);
+        } while ((st == UCS_INPROGRESS) && (ucs_get_time() < deadline));
+        return st;
+    }
+
+    struct target {
+        std::vector<uint64_t> words;
+        uct_mem_h             memh;
+        uct_rkey_bundle_t     bundle;
+    };
+
+    void setup(target &t, unsigned n)
+    {
+        t.words.assign(n, 0);
+        t.memh = reg(receiver(), t.words.data(), n * sizeof(uint64_t));
+        std::string rkey = pack_rkey(receiver(), t.memh, t.words.data(),
+                                     n * sizeof(uint64_t));
+        ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey.data(),
+                                      &t.bundle));
+    }
+
+    void teardown(target &t)
+    {
+        uct_rkey_release(GetParam()->component, &t.bundle);
+        dereg(receiver(), t.memh);
+    }
+
+    ucs_status_t put(unsigned idx, target &t, unsigned word, uint64_t value,
+                     uint64_t offset = 0)
+    {
+        return uct_ep_put_short(sender().ep(idx), &value, sizeof(value),
+                                (uint64_t)(uintptr_t)&t.words[word] + offset,
+                                t.bundle.rkey);
+    }
+
+    /* The third put of an idle ep claims a counter; its posts all arrive */
+    void claims_at_third()
+    {
+        target t;
+        setup(t, 40);
+        cxi_connect(sender(), 0, receiver());
+        wait_idle();
+
+        for (unsigned i = 0; i < 40; i++) {
+            ASSERT_UCS_OK(put(0, t, i, i + 1));
+            EXPECT_EQ(i >= 2, has_ct(0)) << "after put " << i;
+        }
+        EXPECT_EQ(38u, ct_of(0)->posted) << "all but the first two";
+
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        for (unsigned i = 0; i < 40; i++) {
+            EXPECT_EQ((uint64_t)(i + 1), t.words[i]) << "word " << i;
+        }
+        teardown(t);
+    }
+
+    /* Puts and atomics of one ep share its counter and its flush */
+    void mixed_with_atomics()
+    {
+        target t;
+        setup(t, 200);
+        cxi_connect(sender(), 0, receiver());
+
+        for (unsigned i = 0; i < 100; i++) {
+            ASSERT_UCS_OK(put(0, t, i, i + 1));
+            ASSERT_UCS_OK(uct_ep_atomic64_post(
+                    sender().ep(0), UCT_ATOMIC_OP_ADD, 3,
+                    (uint64_t)(uintptr_t)&t.words[100 + i], t.bundle.rkey));
+        }
+        ASSERT_TRUE(has_ct(0));
+        EXPECT_EQ(UCS_OK, flush_status(0));
+
+        for (unsigned i = 0; i < 100; i++) {
+            EXPECT_EQ((uint64_t)(i + 1), t.words[i]) << "put " << i;
+            EXPECT_EQ((uint64_t)3, t.words[100 + i]) << "atomic " << i;
+        }
+        teardown(t);
+    }
+
+    /* Puts the target cannot translate fail: each flush reports it once, and
+     * later puts still arrive */
+    void failures()
+    {
+        target t;
+        setup(t, 4);
+        cxi_connect(sender(), 0, receiver());
+        scoped_log_handler wrap_err(wrap_errors_logger);
+
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 50; i++) {
+                ASSERT_UCS_OK(put(0, t, 0, 1, 1ULL << 40));
+            }
+            EXPECT_NE(UCS_OK, flush_status(0)) << "round " << round;
+            EXPECT_EQ(UCS_OK, flush_status(0)) << "reported once";
+        }
+
+        ASSERT_UCS_OK(put(0, t, 1, 7));
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)7, t.words[1]);
+        teardown(t);
+    }
+
+    /* A fence orders the counted puts before it, as it does the others */
+    void fence_orders()
+    {
+        target t;
+        setup(t, 64);
+        cxi_connect(sender(), 0, receiver());
+
+        for (unsigned i = 0; i < 32; i++) {
+            ASSERT_UCS_OK(put(0, t, i, i + 1));
+        }
+        ASSERT_UCS_OK(uct_ep_fence(sender().ep(0), 0));
+        for (unsigned i = 32; i < 64; i++) {
+            ASSERT_UCS_OK(put(0, t, i, i + 1));
+        }
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        for (unsigned i = 0; i < 64; i++) {
+            EXPECT_EQ((uint64_t)(i + 1), t.words[i]) << "word " << i;
+        }
+        teardown(t);
+    }
+};
+
+UCS_TEST_P(test_cxi_put_short_ct, claims_at_third) { claims_at_third(); }
+UCS_TEST_P(test_cxi_put_short_ct, mixed_with_atomics) { mixed_with_atomics(); }
+UCS_TEST_P(test_cxi_put_short_ct, failures) { failures(); }
+UCS_TEST_P(test_cxi_put_short_ct, fence_orders) { fence_orders(); }
+UCS_TEST_P(test_cxi_put_short_ct, flood) { burst(4000); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_put_short_ct, cxi)
+
+/* Events only: the counters are off */
+class test_cxi_put_short_events : public test_cxi_put_short {
+protected:
+    void init() override
+    {
+        modify_config("CXI_CT_POOL", "0");
+        test_cxi_put_short::init();
+    }
+};
+
+UCS_TEST_P(test_cxi_put_short_events, auto_batch) {
+    rings(20, [](unsigned i) -> unsigned {
+        return (i < 2) ? 0 : (i < 17) ? (i - 1) : (i - 17);
+    });
+}
+UCS_TEST_P(test_cxi_put_short_events, flood) { burst(4000); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_put_short_events, cxi)
+
 /* UCX_CXI_ENABLE_RING_BATCHING=no (the default): every put is rung at once */
 class test_cxi_put_short_nobatch : public test_cxi_put_short {
     const char *batching() const override { return "no"; }

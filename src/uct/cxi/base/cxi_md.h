@@ -8,6 +8,7 @@
 #ifndef UCT_CXI_MD_H
 #define UCT_CXI_MD_H
 
+#include "cxi_ct.h"
 #include "cxi_device.h"
 
 #include <uct/base/uct_md.h>
@@ -26,33 +27,37 @@ typedef struct uct_cxi_md_config {
     ucs_rcache_config_t      rcache;
     /* Prefer a dmabuf fd for device memory */
     ucs_ternary_auto_value_t enable_dmabuf;
+    /* Counting events the process opens on this device at most */
+    unsigned                 ct_pool_max;
 } uct_cxi_md_config_t;
 
 
 /** CXI memory domain: the open device and its LNI, shared by all ifaces. */
 typedef struct uct_cxi_md {
     /* Must be first */
-    uct_md_t         super;
+    uct_md_t          super;
     /* Device descriptor (name, dev_id, nid) */
-    uct_cxi_device_t device;
+    uct_cxi_device_t  device;
     /* Number of ifaces using this MD */
-    int              refcount;
+    int               refcount;
     /* Hardware handles, valid after md_open and released in md_close */
-    struct cxil_dev  *cxi_dev;
+    struct cxil_dev   *cxi_dev;
     /* LNI allocated for svc_id */
-    struct cxil_lni  *cxi_lni;
+    struct cxil_lni   *cxi_lni;
     /* Service ID from SLINGSHOT_SVC_IDS */
-    uint32_t         svc_id;
+    uint32_t          svc_id;
     /* VNI from SLINGSHOT_VNIS */
-    uint16_t         vni;
+    uint16_t          vni;
     /* NIC PID width (cxil_dev->info.pid_bits) */
-    uint8_t          pid_bits;
+    uint8_t           pid_bits;
     /* Registration cache; NULL if disabled */
-    ucs_rcache_t     *rcache;
+    ucs_rcache_t      *rcache;
     /* Scalable ATS mapping; NULL if ATS is disabled */
-    struct cxi_md    *ats_md;
+    struct cxi_md     *ats_md;
     /* Advertise UCT_MD_FLAG_REG_DMABUF */
-    int              dmabuf_enabled;
+    int               dmabuf_enabled;
+    /* Counting events of the device, claimed by its ifaces */
+    uct_cxi_ct_pool_t ct_pool;
 } uct_cxi_md_t;
 
 

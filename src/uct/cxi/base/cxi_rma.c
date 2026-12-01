@@ -150,6 +150,13 @@ ucs_status_t uct_cxi_ep_get_short(uct_ep_h tl_ep, void *buffer, unsigned length,
  * The completion is tracked by the ep alone (uct_cxi_ep_short_user_ptr);
  * remote visibility is only guaranteed once ep_flush returns UCS_OK.
  */
+static int uct_cxi_emit_put(struct cxi_cq *cq, const void *cmd,
+                            const void *data, size_t length)
+{
+    return cxi_cq_emit_idc_put(cq, (const struct c_idc_put_cmd*)cmd, data,
+                               length);
+}
+
 ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
                                   unsigned length, uint64_t remote_addr,
                                   uct_rkey_t rkey)
@@ -159,6 +166,8 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
     const uct_cxi_rkey_t *rkey_p = (const uct_cxi_rkey_t*)(uintptr_t)rkey;
     struct c_cstate_cmd cstate   = {};
     struct c_idc_put_cmd idc     = {};
+    uct_cxi_iface_ct_t *ct;
+    ucs_status_t status;
     int ret;
 
     UCT_CHECK_LENGTH(length, 0, C_MAX_IDC_PAYLOAD_RES, "put_short");
@@ -176,7 +185,11 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
               (unsigned long)(rkey_p->iova + remote_addr),
               (unsigned)rkey_p->lac);
 
-    if (uct_cxi_iface_tx_blocked(iface, NULL)) {
+    /* An ep that posts back to back completes its puts, like its atomics, by a
+     * counting event. */
+    ct = uct_cxi_ep_ct(iface, ep);
+
+    if ((ct == NULL) && uct_cxi_iface_tx_blocked(iface, NULL)) {
         return uct_cxi_ep_no_resource(ep);
     }
 
@@ -184,16 +197,28 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
     cstate.restricted         = 1;
     cstate.index_ext          = ep->dfa_rma_idx_ext[rkey_p->lac];
     cstate.eq                 = iface->tx_eq.evtq->eqn;
-    cstate.user_ptr           = uct_cxi_ep_short_user_ptr(ep);
+
+    idc.idc_header.dfa           = ep->dfa_rma[rkey_p->lac];
+    idc.idc_header.remote_offset = rkey_p->iova + remote_addr;
+
+    if (ct != NULL) {
+        status = uct_cxi_ep_post_counted(ep, iface, ct, &cstate,
+                                         uct_cxi_emit_put, &idc, buffer, length,
+                                         "ep_put_short");
+        if (ucs_likely(status == UCS_OK)) {
+            UCT_TL_EP_STAT_OP(&ep->super, PUT, SHORT, length);
+        }
+
+        return status;
+    }
+
+    cstate.user_ptr = uct_cxi_ep_short_user_ptr(ep);
 
     ret = uct_cxi_iface_tx_cstate(iface, &cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_put_short", ret);
         return uct_cxi_ep_no_resource(ep);
     }
-
-    idc.idc_header.dfa           = ep->dfa_rma[rkey_p->lac];
-    idc.idc_header.remote_offset = rkey_p->iova + remote_addr;
 
     ret = cxi_cq_emit_idc_put(iface->tx.cmdq, &idc, buffer, length);
     if (ucs_unlikely(ret != 0)) {

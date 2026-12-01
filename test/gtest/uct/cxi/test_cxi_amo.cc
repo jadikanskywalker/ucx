@@ -20,6 +20,9 @@
 #include <uct/cxi/base/cxi_md.h>
 
 #include <cstring>
+#include <set>
+#include <thread>
+#include <vector>
 
 
 /* A refused post goes to uct_ep_pending_add(), as UCP does: BUSY means room was
@@ -470,17 +473,31 @@ UCS_TEST_P(test_cxi_amo, atomic64_sequential_adds) {
 }
 
 
-UCS_TEST_P(test_cxi_amo, atomic64_post_flood) { post_flood(); }
 UCS_TEST_P(test_cxi_amo, atomic64_post_iface_flush) { post_iface_flush(); }
 UCS_TEST_P(test_cxi_amo, atomic64_post_then_fetch) { post_then_fetch(); }
-
 
 /* -------------------------------------------------------------------------
  * Posts rung in batches (UCX_CXI_ENABLE_RING_BATCHING)
  * -------------------------------------------------------------------------
  */
 
-/* UCX_CXI_ENABLE_RING_BATCHING=no (the default): every post is rung at once */
+/* One event per atomic: the posts a full TX window refuses are retried through
+ * uct_ep_pending_add(); a counted post is never refused */
+class test_cxi_amo_events : public test_cxi_amo {
+protected:
+    void init() override
+    {
+        modify_config("CXI_CT_POOL", "0");
+        test_cxi_amo::init();
+    }
+};
+
+UCS_TEST_P(test_cxi_amo_events, atomic64_post_flood) { post_flood(); }
+UCS_TEST_P(test_cxi_amo_events, atomic64_post_iface_flush) { post_iface_flush(); }
+UCS_TEST_P(test_cxi_amo_events, atomic64_post_then_fetch) { post_then_fetch(); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_events, cxi)
+
+/* UCX_CXI_ENABLE_RING_BATCHING=no (the default): every post is rung at once, counted or not */
 class test_cxi_amo_nobatch : public test_cxi_amo {
 protected:
     void init() override
@@ -497,6 +514,7 @@ UCS_TEST_P(test_cxi_amo_nobatch, atomic64_rung_at_once) {
     uct_cxi_iface_t *iface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
     rkey_ctx rk = setup_target(&target, sizeof(target));
 
+    /* Past the third post the ep has a counter: its posts are rung at once too */
     for (int i = 0; i < 20; i++) {
         ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1,
                                            (uint64_t)(uintptr_t)&target,
@@ -513,6 +531,7 @@ class test_cxi_amo_batch : public test_cxi_amo {
 protected:
     void init() override
     {
+        modify_config("CXI_CT_POOL", "0");
         modify_config("CXI_ENABLE_RING_BATCHING", "yes");
         test_cxi_amo::init();
     }
@@ -523,5 +542,559 @@ UCS_TEST_P(test_cxi_amo_batch, atomic64_post_iface_flush) { post_iface_flush(); 
 UCS_TEST_P(test_cxi_amo_batch, atomic64_post_then_fetch) { post_then_fetch(); }
 UCS_TEST_P(test_cxi_amo_batch, atomic64_auto_batch) { auto_batch(); }
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_batch, cxi)
+
+/* -------------------------------------------------------------------------
+ * The domain's pool of counting events: opened in chunks on demand, claimed by
+ * the ifaces of the domain up to the configured number
+ * -------------------------------------------------------------------------
+ */
+
+class test_cxi_ct_pool : public test_cxi_amo {
+protected:
+    void init() override
+    {
+        modify_config("CXI_CT_POOL", "20");
+        test_cxi_amo::init();
+    }
+
+    uct_cxi_ct_pool_t *pool()
+    {
+        return &ucs_derived_of(sender().md(), uct_cxi_md_t)->ct_pool;
+    }
+
+    static unsigned num_claimed(uct_cxi_ct_pool_t *p)
+    {
+        unsigned n = 0;
+
+        for (unsigned c = 0; c < p->num_chunks; c++) {
+            n += __builtin_popcount(p->chunks[c]->claimed) -
+                 (UCT_CXI_CT_CHUNK - p->chunks[c]->num);
+        }
+
+        return n;
+    }
+
+    /* Claim until \a n counters, waiting out another thread's growth */
+    static void claim_n(uct_cxi_ct_pool_t *p, unsigned n,
+                        std::vector<uct_cxi_ct_t*> &cts, ucs_status_t *last)
+    {
+        for (unsigned i = 0; i < n; i++) {
+            uct_cxi_ct_t *ct = NULL;
+            do {
+                *last = uct_cxi_ct_pool_claim(p, &ct);
+            } while (*last == UCS_ERR_BUSY);
+
+            if (*last != UCS_OK) {
+                return;
+            }
+
+            cts.push_back(ct);
+        }
+    }
+};
+
+UCS_TEST_P(test_cxi_ct_pool, opens_on_demand_up_to_max) {
+    uct_cxi_ct_pool_t *p = pool();
+    std::vector<uct_cxi_ct_t*> cts;
+    ucs_status_t last;
+
+    EXPECT_EQ(0u, p->size) << "nothing is opened before the first claim";
+
+    claim_n(p, 1, cts, &last);
+    ASSERT_UCS_OK(last);
+    EXPECT_EQ((unsigned)UCT_CXI_CT_CHUNK, p->size) << "one chunk";
+
+    claim_n(p, 19, cts, &last);
+    ASSERT_UCS_OK(last);
+    EXPECT_EQ(20u, p->size) << "the last chunk is cut at the maximum";
+    EXPECT_EQ(20u, num_claimed(p));
+
+    std::set<unsigned> ctn;
+    for (size_t i = 0; i < cts.size(); i++) {
+        ctn.insert(cts[i]->ctn);
+    }
+    EXPECT_EQ(20u, ctn.size()) << "distinct counters";
+
+    claim_n(p, 1, cts, &last);
+    EXPECT_EQ(UCS_ERR_NO_RESOURCE, last);
+
+    uct_cxi_ct_pool_release(cts[3]);
+    EXPECT_EQ(19u, num_claimed(p));
+    claim_n(p, 1, cts, &last);
+    ASSERT_UCS_OK(last);
+    EXPECT_EQ(cts[3], cts.back()) << "the released counter is claimed again";
+}
+
+UCS_TEST_P(test_cxi_ct_pool, concurrent_claims) {
+    uct_cxi_ct_pool_t *p = pool();
+    std::vector<uct_cxi_ct_t*> cts[4];
+    ucs_status_t last[4];
+    std::vector<std::thread> threads;
+
+    for (int t = 0; t < 4; t++) {
+        threads.emplace_back([&, t]() { claim_n(p, 5, cts[t], &last[t]); });
+    }
+    for (auto &t : threads) {
+        t.join();
+    }
+
+    std::set<uct_cxi_ct_t*> all;
+    for (int t = 0; t < 4; t++) {
+        EXPECT_EQ(UCS_OK, last[t]);
+        all.insert(cts[t].begin(), cts[t].end());
+    }
+    EXPECT_EQ(20u, all.size()) << "no counter claimed twice";
+    EXPECT_EQ(20u, num_claimed(p));
+}
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_ct_pool, cxi)
+
+
+/* -------------------------------------------------------------------------
+ * Counting-event completion of atomics: an ep that posts back to back claims
+ * a counter of the domain, keeps it, and gives it up only to another ep of its
+ * iface that steals it once it has drained.
+ * -------------------------------------------------------------------------
+ */
+
+class test_cxi_amo_ct : public test_cxi_amo {
+protected:
+    virtual const char *pool_size() const { return "64"; }
+
+    void init() override
+    {
+        modify_config("CXI_CT_POOL", pool_size());
+        test_cxi_amo::init();
+    }
+
+    uct_cxi_iface_t *cxi_iface()
+    {
+        return ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+    }
+
+    uct_cxi_ct_pool_t *pool()
+    {
+        return &ucs_derived_of(sender().md(), uct_cxi_md_t)->ct_pool;
+    }
+
+    uct_cxi_ep_t *cxi_ep(unsigned idx)
+    {
+        return ucs_derived_of(sender().ep(idx), uct_cxi_ep_t);
+    }
+
+    bool has_ct(unsigned idx)
+    {
+        return cxi_ep(idx)->ct != UCT_CXI_CT_NONE;
+    }
+
+    uct_cxi_iface_ct_t *ct_of(unsigned idx)
+    {
+        return &cxi_iface()->tx.ct.slots[cxi_ep(idx)->ct];
+    }
+
+    void post(unsigned idx, rkey_ctx &rk, uint64_t *addr, uint64_t value = 1)
+    {
+        ASSERT_UCS_OK(uct_ep_atomic64_post(sender().ep(idx),
+                                           UCT_ATOMIC_OP_ADD, value,
+                                           (uint64_t)(uintptr_t)addr,
+                                           rk.bundle.rkey));
+    }
+
+    /* \a n posts, which is the first that gets a counter */
+    void post_burst(unsigned idx, rkey_ctx &rk, uint64_t *addr, unsigned n)
+    {
+        for (unsigned i = 0; i < n; i++) {
+            post(idx, rk, addr);
+        }
+    }
+
+    /* Flush \a idx until it ends: its status */
+    ucs_status_t flush_status(unsigned idx)
+    {
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_status_t st;
+
+        do {
+            uct_iface_progress(sender().iface());
+            uct_iface_progress(receiver().iface());
+            st = uct_ep_flush(sender().ep(idx), 0, NULL);
+        } while ((st == UCS_INPROGRESS) && (ucs_get_time() < deadline));
+        return st;
+    }
+
+    /* More posts than the TX window, to two targets, flushed through the ep */
+    void flood_flush()
+    {
+        uint64_t target[2] = {0, 0};
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep = sender().ep(0);
+        rkey_ctx rk = setup_target(target, sizeof(target));
+
+        static const int N = 5000;
+        for (int i = 0; i < N; i++) {
+            uint64_t addr = (uint64_t)(uintptr_t)&target[i & 1];
+            ucs_status_t st;
+            do {
+                st = uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1, addr,
+                                          rk.bundle.rkey);
+                if (st == UCS_ERR_NO_RESOURCE) {
+                    uct_iface_progress(sender().iface());
+                }
+            } while (st == UCS_ERR_NO_RESOURCE);
+            ASSERT_UCS_OK(st);
+        }
+        flush_ep(sender(), ep);
+
+        EXPECT_EQ((uint64_t)(N / 2), target[0]);
+        EXPECT_EQ((uint64_t)(N / 2), target[1]);
+        EXPECT_EQ(strcmp(pool_size(), "0") != 0, has_ct(0));
+        teardown_target(rk);
+    }
+
+    /* \a n eps, each of which posts \a posts to its own word, round robin */
+    void spread(unsigned n, unsigned posts)
+    {
+        std::vector<uint64_t> target(n, 0);
+        rkey_ctx rk = setup_target(&target[0], n * sizeof(target[0]));
+
+        for (unsigned i = 0; i < n; i++) {
+            cxi_connect(sender(), i, receiver());
+        }
+
+        for (unsigned j = 0; j < posts; j++) {
+            for (unsigned i = 0; i < n; i++) {
+                post(i, rk, &target[i]);
+            }
+        }
+
+        unsigned claimed = 0;
+        for (unsigned i = 0; i < n; i++) {
+            claimed += has_ct(i);
+        }
+
+        EXPECT_EQ(ucs_min(n, ucs_min(atoi(pool_size()), 1u << 30)), claimed);
+        EXPECT_EQ(claimed, cxi_iface()->tx.ct.num);
+        if (claimed < n) {
+            EXPECT_GT(cxi_iface()->tx.outstanding, 0u) << "fallback to events";
+        }
+
+        for (unsigned i = 0; i < n; i++) {
+            EXPECT_EQ(UCS_OK, flush_status(i)) << "ep " << i;
+            EXPECT_EQ((uint64_t)posts, target[i]) << "ep " << i;
+        }
+
+        EXPECT_EQ(0u, cxi_iface()->tx.outstanding);
+        EXPECT_EQ(claimed, cxi_iface()->tx.ct.num) << "kept at the flush";
+        teardown_target(rk);
+    }
+
+    /* The flush of an ep never looks at the counter of another */
+    void flush_own_counter()
+    {
+        uint64_t target[2] = {0, 0};
+        rkey_ctx rk        = setup_target(target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        cxi_connect(sender(), 1, receiver());
+
+        post_burst(0, rk, &target[0], 100);
+        post_burst(1, rk, &target[1], 3);
+        ASSERT_TRUE(has_ct(0));
+        ASSERT_TRUE(has_ct(1));
+
+        uct_cxi_iface_ct_t *ct0 = ct_of(0);
+        EXPECT_EQ(UCS_OK, flush_status(1));
+        EXPECT_EQ((uint64_t)3, target[1]);
+        EXPECT_EQ(98u, ct0->posted) << "all but the first two";
+        EXPECT_EQ(0u, ct0->done) << "the flush of ep 1 read the counter of ep 0";
+        EXPECT_FALSE(ct0->get_pending);
+
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)100, target[0]);
+        teardown_target(rk);
+    }
+
+    /* A lone atomic and its flush stay on events and cost no counter */
+    void lone_atomic()
+    {
+        uint64_t target = 0;
+        rkey_ctx rk     = setup_target(&target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        for (int i = 0; i < 20; i++) {
+            post(0, rk, &target);
+            EXPECT_EQ(UCS_OK, flush_status(0));
+        }
+
+        EXPECT_FALSE(has_ct(0));
+        EXPECT_EQ(0u, cxi_iface()->tx.ct.num);
+        EXPECT_EQ((uint64_t)20, target);
+        teardown_target(rk);
+    }
+
+    /* Posts of a destroyed ep complete, and its counter can be stolen */
+    void destroy_with_counted_posts()
+    {
+        uint64_t target = 0;
+        rkey_ctx rk     = setup_target(&target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        post_burst(0, rk, &target, 50);
+        ASSERT_TRUE(has_ct(0));
+        uct_cxi_iface_ct_t *ct = ct_of(0);
+
+        sender().destroy_ep(0);
+        EXPECT_EQ(nullptr, ct->ep);
+
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+        ucs_status_t st;
+        do {
+            uct_iface_progress(sender().iface());
+            st = uct_iface_flush(sender().iface(), 0, NULL);
+        } while ((st == UCS_INPROGRESS) && (ucs_get_time() < deadline));
+        EXPECT_EQ(UCS_OK, st);
+        EXPECT_EQ((uint64_t)50, target);
+        teardown_target(rk);
+    }
+
+    /* Posts on events and on the counter, fetches, on one ep, then a flush */
+    void mixed()
+    {
+        uint64_t target = 0, result[3] = {};
+        rkey_ctx rk     = setup_target(&target, sizeof(target));
+        uint64_t addr   = (uint64_t)(uintptr_t)&target;
+
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep = sender().ep(0);
+
+        post(0, rk, &target);
+        EXPECT_FALSE(has_ct(0)) << "the first post of an idle ep";
+        for (int i = 0; i < 3; i++) {
+            post(0, rk, &target);
+            ASSERT_UCS_OK_OR_INPROGRESS(uct_ep_atomic64_fetch(
+                    ep, UCT_ATOMIC_OP_ADD, 10, &result[i], addr,
+                    rk.bundle.rkey, NULL));
+            post(0, rk, &target, 100);
+        }
+        EXPECT_TRUE(has_ct(0));
+
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)(4 + 330), target);
+        teardown_target(rk);
+    }
+
+    /* More failures than the counter's failure field holds, over a few
+     * flushes: each reports one, none hangs */
+    void failures()
+    {
+        uint64_t target = 0;
+        rkey_ctx rk     = setup_target(&target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        scoped_log_handler wrap_err(wrap_errors_logger);
+
+        for (int round = 0; round < 4; round++) {
+            for (int i = 0; i < 100; i++) {
+                post(0, rk, (uint64_t*)((uintptr_t)&target + (1ULL << 40)));
+            }
+            EXPECT_NE(UCS_OK, flush_status(0)) << "round " << round;
+            EXPECT_EQ(UCS_OK, flush_status(0)) << "reported once";
+        }
+
+        post(0, rk, &target, 7);
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)7, target);
+        teardown_target(rk);
+    }
+
+    /* Without counters a failed post is an event: the flush ends, logs it */
+    void post_failure_events()
+    {
+        uint64_t target = 0;
+        rkey_ctx rk     = setup_target(&target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        scoped_log_handler wrap_err(wrap_errors_logger);
+
+        for (int i = 0; i < 10; i++) {
+            post(0, rk, (uint64_t*)((uintptr_t)&target + (1ULL << 40)));
+        }
+        EXPECT_NE(UCS_INPROGRESS, flush_status(0));
+        EXPECT_FALSE(has_ct(0));
+        post(0, rk, &target, 7);
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)7, target);
+        teardown_target(rk);
+    }
+
+    /* A counter goes back to the domain at iface close with the count it has
+     * reached, which its next owner continues from */
+    void teardown_gives_back()
+    {
+        uint64_t target = 0;
+        rkey_ctx rk     = setup_target(&target, sizeof(target));
+        uct_cxi_ct_pool_t *p = pool();
+
+        cxi_connect(sender(), 0, receiver());
+        post_burst(0, rk, &target, 52);
+        ASSERT_TRUE(has_ct(0));
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)52, target);
+
+        uct_cxi_ct_t *hw = ct_of(0)->hw;
+        EXPECT_NE(0u, hw->chunk->claimed & UCS_BIT(hw->idx));
+
+        /* The iface is not used after this; its own close finds nothing left */
+        sender().destroy_eps();
+        uct_cxi_iface_ct_close(cxi_iface());
+        EXPECT_EQ(0u, hw->chunk->claimed & UCS_BIT(hw->idx));
+        EXPECT_EQ((uint64_t)50, hw->success) << "the counted posts";
+
+        uct_cxi_ct_t *again = NULL;
+        ASSERT_UCS_OK(uct_cxi_ct_pool_claim(p, &again));
+        EXPECT_EQ(hw, again);
+        uct_cxi_ct_pool_release(again);
+        teardown_target(rk);
+    }
+};
+
+#define CXI_AMO_CT_TESTS(_name) \
+    UCS_TEST_P(_name, flood_flush) { flood_flush(); } \
+    UCS_TEST_P(_name, iface_flush) { post_iface_flush(); } \
+    UCS_TEST_P(_name, post_then_fetch) { post_then_fetch(); } \
+    UCS_TEST_P(_name, destroy_with_counted_posts) \
+    { \
+        destroy_with_counted_posts(); \
+    } \
+    UCS_TEST_P(_name, mixed) { mixed(); } \
+    UCS_TEST_P(_name, failures) { failures(); }
+
+class test_cxi_ct_pool_max : public test_cxi_amo_ct {
+};
+CXI_AMO_CT_TESTS(test_cxi_ct_pool_max)
+UCS_TEST_P(test_cxi_ct_pool_max, spread) { spread(8, 50); }
+UCS_TEST_P(test_cxi_ct_pool_max, spread64) { spread(64, 20); }
+UCS_TEST_P(test_cxi_ct_pool_max, flush_own_counter) { flush_own_counter(); }
+UCS_TEST_P(test_cxi_ct_pool_max, lone_atomic) { lone_atomic(); }
+UCS_TEST_P(test_cxi_ct_pool_max, teardown_gives_back) { teardown_gives_back(); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_ct_pool_max, cxi)
+
+/* Fewer counters than eps */
+class test_cxi_amo_ct_exhausted : public test_cxi_amo_ct {
+    const char *pool_size() const override { return "2"; }
+};
+CXI_AMO_CT_TESTS(test_cxi_amo_ct_exhausted)
+UCS_TEST_P(test_cxi_amo_ct_exhausted, spread) { spread(8, 50); }
+UCS_TEST_P(test_cxi_amo_ct_exhausted, spread64) { spread(64, 5); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_ct_exhausted, cxi)
+
+/* One counter, which the eps take over from each other */
+class test_cxi_amo_ct_one : public test_cxi_amo_ct {
+    const char *pool_size() const override { return "1"; }
+
+protected:
+    /* Stolen from an ep that has drained and gone idle */
+    void steal_from_idle()
+    {
+        uint64_t target[2] = {0, 0};
+        rkey_ctx rk        = setup_target(target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        cxi_connect(sender(), 1, receiver());
+
+        post_burst(0, rk, &target[0], 3);
+        ASSERT_TRUE(has_ct(0));
+        EXPECT_EQ(UCS_OK, flush_status(0));
+
+        /* The claims of ep 1 refused for want of a counter sweep, and steal
+         * the one of ep 0 after giving it its second chance */
+        for (int i = 0; (i < 2000) && !has_ct(1); i++) {
+            post(1, rk, &target[1]);
+        }
+        EXPECT_TRUE(has_ct(1));
+        EXPECT_FALSE(has_ct(0));
+        EXPECT_EQ(cxi_ep(1), ct_of(1)->ep);
+        EXPECT_EQ(1u, cxi_iface()->tx.ct.num);
+
+        EXPECT_EQ(UCS_OK, flush_status(1));
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ((uint64_t)3, target[0]);
+        teardown_target(rk);
+    }
+
+    /* An ep that keeps posting keeps its counter */
+    void keep_while_active()
+    {
+        uint64_t target[2] = {0, 0};
+        rkey_ctx rk        = setup_target(target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        cxi_connect(sender(), 1, receiver());
+
+        post_burst(0, rk, &target[0], 3);
+        ASSERT_TRUE(has_ct(0));
+        for (int i = 0; i < 300; i++) {
+            post(0, rk, &target[0]);
+            post(1, rk, &target[1]);
+        }
+        EXPECT_TRUE(has_ct(0));
+        EXPECT_FALSE(has_ct(1));
+
+        EXPECT_EQ(UCS_OK, flush_status(0));
+        EXPECT_EQ(UCS_OK, flush_status(1));
+        EXPECT_EQ((uint64_t)303, target[0]);
+        EXPECT_EQ((uint64_t)300, target[1]);
+        teardown_target(rk);
+    }
+
+    /* The counter of a destroyed ep is stolen at once: nobody to ask */
+    void steal_orphan()
+    {
+        uint64_t target[2] = {0, 0};
+        rkey_ctx rk        = setup_target(target, sizeof(target));
+
+        cxi_connect(sender(), 0, receiver());
+        cxi_connect(sender(), 1, receiver());
+
+        post_burst(0, rk, &target[0], 10);
+        ASSERT_TRUE(has_ct(0));
+        sender().destroy_ep(0);
+
+        for (int i = 0; (i < 2000) && !has_ct(1); i++) {
+            post(1, rk, &target[1]);
+            uct_iface_progress(sender().iface());
+        }
+        EXPECT_TRUE(has_ct(1));
+        EXPECT_EQ(UCS_OK, flush_status(1));
+        EXPECT_EQ((uint64_t)10, target[0]);
+        teardown_target(rk);
+    }
+};
+UCS_TEST_P(test_cxi_amo_ct_one, steal_from_idle) { steal_from_idle(); }
+UCS_TEST_P(test_cxi_amo_ct_one, keep_while_active) { keep_while_active(); }
+UCS_TEST_P(test_cxi_amo_ct_one, steal_orphan) { steal_orphan(); }
+UCS_TEST_P(test_cxi_amo_ct_one, spread) { spread(4, 20); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_ct_one, cxi)
+
+/* The counters are off */
+class test_cxi_amo_ct_off : public test_cxi_amo_ct {
+    const char *pool_size() const override { return "0"; }
+};
+UCS_TEST_P(test_cxi_amo_ct_off, flood_flush) { flood_flush(); }
+UCS_TEST_P(test_cxi_amo_ct_off, failures_are_events) { post_failure_events(); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_ct_off, cxi)
+
+class test_cxi_amo_ct_batch : public test_cxi_amo_ct {
+protected:
+    void init() override
+    {
+        modify_config("CXI_ENABLE_RING_BATCHING", "yes");
+        test_cxi_amo_ct::init();
+    }
+};
+CXI_AMO_CT_TESTS(test_cxi_amo_ct_batch)
+UCS_TEST_P(test_cxi_amo_ct_batch, flush_own_counter) { flush_own_counter(); }
+UCS_TEST_P(test_cxi_amo_ct_batch, atomic64_auto_batch) { auto_batch(); }
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_ct_batch, cxi)
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_amo, cxi)

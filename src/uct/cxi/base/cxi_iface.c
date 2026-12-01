@@ -1203,6 +1203,7 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
     self->tx.cstate_valid  = 0;
     self->tx.unrung        = 0;
     self->tx.ring_batching = config->ring_batching;
+    uct_cxi_iface_ct_init(self);
     switch (config->llring_mode) {
     case UCT_CXI_LLRING_NEVER:
         self->tx.ll_limit = 0;
@@ -1384,6 +1385,8 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
 
     uct_base_iface_progress_disable(&self->super.super,
                                     UCT_PROGRESS_SEND | UCT_PROGRESS_RECV);
+
+    uct_cxi_iface_ct_close(self);
 
     uct_cxi_eq_abort_resize(&self->rx_eq);
     uct_cxi_eq_abort_resize(&self->tx_eq);
@@ -1720,6 +1723,17 @@ static UCS_F_NOINLINE void uct_cxi_iface_tx_error(uct_cxi_iface_t *iface,
     }
 }
 
+/* A counted post failed: its event is what completes it. */
+void uct_cxi_iface_ct_error(uct_cxi_iface_t *iface, const union c_event *event)
+{
+    uint64_t idx = event->init_short.user_ptr >> UCT_CXI_USER_PTR_CT_SHIFT;
+    uct_cxi_iface_ct_t *ct = &iface->tx.ct.slots[idx];
+
+    uct_cxi_iface_tx_error(iface, event, ct->ep);
+    ct->status = uct_cxi_rc_to_status(cxi_event_rc(event));
+    ct->done++;
+}
+
 /*
  * A Put the NIC could not place in an AM buffer (no message): the sender takes
  * its credits back from the ACK, so there is nothing to return.
@@ -1914,6 +1928,11 @@ uct_cxi_iface_handle_tx_event(uct_cxi_iface_t *iface,
     /* Every command that reports on the TX queue carries a user_ptr. */
     user_ptr = event->init_short.user_ptr;
     ucs_assert(user_ptr != 0);
+
+    if (ucs_unlikely((user_ptr & UCT_CXI_USER_PTR_CT) == UCT_CXI_USER_PTR_CT)) {
+        uct_cxi_iface_ct_error(iface, event);
+        return;
+    }
 
     if (user_ptr & UCT_CXI_USER_PTR_SHORT) {
         /* IDC short, tracked by its ep alone (no op) -- see
@@ -2282,6 +2301,11 @@ uct_cxi_iface_poll_tx(uct_cxi_iface_t *iface)
     return n;
 }
 
+unsigned uct_cxi_iface_tx_poll(uct_cxi_iface_t *iface)
+{
+    return uct_cxi_iface_poll_tx(iface);
+}
+
 /*
  * Make room for a send refused for a full TX window: consume the ACKs of
  * restricted shorts (RMA, atomics) that have arrived, down to half the window,
@@ -2426,8 +2450,15 @@ static unsigned uct_cxi_iface_progress(uct_iface_h tl_iface)
      * nor a burst of completions can starve the other. */
     n += uct_cxi_iface_poll_rx(iface);
 
-    /* Every event on the TX queue reports a send counted in tx.outstanding. */
-    if (iface->tx.outstanding > 0) {
+    /* Completing counted atomics: the flushes waiting for them */
+    if (ucs_unlikely(!ucs_queue_is_empty(&iface->tx.ct_flushes))) {
+        uct_cxi_iface_ct_flushes_run(iface);
+    }
+
+    /* Every event on the TX queue reports a send counted in tx.outstanding, or
+     * the failure of a counted atomic. */
+    if ((iface->tx.outstanding > 0) ||
+        ucs_unlikely(!ucs_list_is_empty(&iface->tx.ct.active))) {
         n += uct_cxi_iface_poll_tx(iface);
     }
 
@@ -2443,6 +2474,7 @@ ucs_status_t uct_cxi_iface_flush(uct_iface_h tl_iface, unsigned flags,
                                  uct_completion_t *comp)
 {
     uct_cxi_iface_t *iface = ucs_derived_of(tl_iface, uct_cxi_iface_t);
+    ucs_status_t status;
 
     /* Only the eps keep a flush completion; iface-wide flushes are polled. */
     if (comp != NULL) {
@@ -2453,7 +2485,12 @@ ucs_status_t uct_cxi_iface_flush(uct_iface_h tl_iface, unsigned flags,
         uct_cxi_iface_tx_ring_doorbell(iface);
     }
 
-    if (iface->tx.outstanding == 0) {
+    status = uct_cxi_iface_ct_flush(iface);
+    if ((status != UCS_OK) && (status != UCS_INPROGRESS)) {
+        return status;
+    }
+
+    if ((status == UCS_OK) && (iface->tx.outstanding == 0)) {
         UCT_TL_IFACE_STAT_FLUSH(ucs_derived_of(tl_iface, uct_base_iface_t));
         return UCS_OK;
     }

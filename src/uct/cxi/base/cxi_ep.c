@@ -57,6 +57,7 @@ ucs_status_t uct_cxi_ep_create(const uct_ep_params_t *params, uct_ep_h *ep_p)
     ep->destroyed          = 0;
     ep->no_resource        = 0;
     ep->pending_running    = 0;
+    ep->ct                 = UCT_CXI_CT_NONE;
     ucs_arbiter_group_init(&ep->arb_group);
 
 #ifndef UCT_CXI_DISABLE_FC
@@ -111,6 +112,7 @@ void uct_cxi_ep_destroy(uct_ep_h tl_ep)
 
     ucs_debug("cxi ep %p destroy (outstanding=%u)", ep, ep->outstanding);
     uct_cxi_ep_pending_purge(tl_ep, uct_cxi_ep_pending_purge_warn_cb, ep);
+    uct_cxi_iface_ct_ep_destroy(iface, ep);
 #ifndef UCT_CXI_DISABLE_FC
     if (ep->peer != NULL) {
         uct_cxi_fc_unblock_ep(ep); /* the peer must not resume a dead ep */
@@ -248,18 +250,41 @@ void uct_cxi_ep_pending_purge(uct_ep_h tl_ep, uct_pending_purge_callback_t cb,
                             uct_cxi_ep_arbiter_purge_cb, &cb_args);
 }
 
+/* A flush that must wait: with \a comp, queue it on \a queue to complete it. */
+static ucs_status_t uct_cxi_ep_flush_wait(uct_cxi_ep_t *ep,
+                                          uct_completion_t *comp,
+                                          ucs_queue_head_t *queue)
+{
+    uct_cxi_flush_t *flush;
+
+    if (comp != NULL) {
+        flush = ucs_malloc(sizeof(*flush), "cxi flush");
+        if (flush == NULL) {
+            return UCS_ERR_NO_MEMORY;
+        }
+
+        flush->comp = comp;
+        flush->ep   = ep;
+        ucs_queue_push(queue, &flush->queue);
+    }
+
+    UCT_TL_EP_STAT_FLUSH_WAIT(&ep->super);
+    return UCS_INPROGRESS;
+}
+
 /*
  * UCS_OK once every send on this EP is acknowledged, else UCS_INPROGRESS: with
  * \a comp, it is invoked then; UCS_ERR_NO_RESOURCE while sends are pending.
  * Any number of flushes may be in progress; each completes once nothing is
- * outstanding, which covers the sends before it.
+ * outstanding, which covers the sends before it. The counted posts of the ep
+ * complete first, and only those of the ep.
  */
 ucs_status_t
 uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
 {
     uct_cxi_ep_t *ep       = ucs_derived_of(tl_ep, uct_cxi_ep_t);
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
-    uct_cxi_flush_t *flush;
+    ucs_status_t status;
 
     /* Sends still waiting on the pending queue are not outstanding, but a flush
      * covers them: it has to queue behind them. A request being dispatched is
@@ -273,23 +298,22 @@ uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
         uct_cxi_iface_tx_ring_doorbell(iface);
     }
 
+    status = UCS_OK;
+    if ((ep->ct != UCT_CXI_CT_NONE) &&
+        !uct_cxi_iface_ct_done(iface, ep, &status)) {
+        return uct_cxi_ep_flush_wait(ep, comp, &iface->tx.ct_flushes);
+    }
+
+    if (ucs_unlikely(status != UCS_OK)) {
+        return status;
+    }
+
     if (ep->outstanding == 0) {
         UCT_TL_EP_STAT_FLUSH(&ep->super);
         return UCS_OK;
     }
 
-    if (comp != NULL) {
-        flush = ucs_malloc(sizeof(*flush), "cxi flush");
-        if (flush == NULL) {
-            return UCS_ERR_NO_MEMORY;
-        }
-
-        flush->comp = comp;
-        ucs_queue_push(&ep->flush_q, &flush->queue);
-    }
-
-    UCT_TL_EP_STAT_FLUSH_WAIT(&ep->super);
-    return UCS_INPROGRESS;
+    return uct_cxi_ep_flush_wait(ep, comp, &ep->flush_q);
 }
 
 void uct_cxi_ep_flush_notify(uct_cxi_ep_t *ep, ucs_status_t status)

@@ -316,6 +316,49 @@ KHASH_INIT(uct_cxi_unexp_stream_hash, uct_cxi_unexp_key_t,
  * completion frees each, the iface frees any left at close. */
 KHASH_SET_INIT_INT64(uct_cxi_zombie_ep_hash)
 
+/* uct_cxi_ep_t::ct of an ep without a counting event */
+#define UCT_CXI_CT_NONE UINT16_MAX
+
+/*
+ * Sends in flight that make an ep claim a counting event for its atomics and
+ * put_shorts: one that posts back to back, not a lone post and its flush.
+ */
+#define UCT_CXI_CT_CLAIM_OUTSTANDING 2
+
+/* Counters one steal examines, and claims between the attempts once the domain
+ * has no free counter */
+#define UCT_CXI_CT_SWEEP_SLOTS  4
+#define UCT_CXI_CT_RETRY_PERIOD 16
+
+/*
+ * A counting event of the domain (hw) claimed by this iface, and its software
+ * state. The NIC counts the ACKs of the non-fetching atomics and put_shorts
+ * posted by the ep that owns it; a failure also raises an event (user_ptr
+ * UCT_CXI_USER_PTR_CT). The ep keeps it until another ep of the iface
+ * steals it once it has drained, i.e. done == posted.
+ */
+typedef struct uct_cxi_iface_ct {
+    uct_cxi_ct_t      *hw;
+    /* The owner; NULL if it was destroyed */
+    struct uct_cxi_ep *ep;
+    /* Posts, and completions known: the successes of the last writeback plus
+     * the failure events seen (the CT counts failures too, but in 7 bits that
+     * saturate). Both continue the count of the counter's earlier owners. */
+    uint64_t          posted;
+    uint64_t          done;
+    /* Successes of the last writeback, to see what is new */
+    uint64_t          success;
+    ucs_status_t      status;
+    /* On tx.ct.active while posts may be in flight */
+    ucs_list_link_t   link;
+    uint16_t          idx;
+    uint8_t           active;
+    /* A CT_GET is out */
+    uint8_t           get_pending;
+    /* Posted on since a steal last looked: gives the owner a second chance */
+    uint8_t           ref;
+} uct_cxi_iface_ct_t;
+
 /**
  * CXI interface instance. Resources are allocated in UCS_CLASS_INIT_FUNC order
  * and destroyed in reverse.
@@ -347,6 +390,27 @@ struct uct_cxi_iface {
          * to collect them (ring_batching); progress rings the rest */
         unsigned            unrung;
         int                 ring_batching;
+        /* Counting events claimed from the domain, opened by the first claim */
+        struct {
+            uct_cxi_iface_ct_t *slots;
+            /* Counters claimed, at most as many as the domain's pool */
+            unsigned           num;
+            /* Where the next steal starts */
+            unsigned           hand;
+            /* Counters whose posts may not all have completed */
+            ucs_list_link_t    active;
+            /* Queue for the CT_GET commands */
+            struct cxi_cq      *cmdq;
+            /* Claims since the domain had no free counter */
+            unsigned           miss;
+            int                opened;
+            /* The domain had no free counter at the last claim */
+            int                full;
+            /* Counters are off: not available, or opening them failed */
+            int                disabled;
+        } ct;
+        /* Flushes (uct_cxi_flush_t) waiting for counted posts */
+        ucs_queue_head_t    ct_flushes;
         /* The last c_state emitted, which the NIC keeps; see
          * uct_cxi_iface_tx_cstate() */
         int                 cstate_valid;
@@ -591,6 +655,27 @@ extern ucs_mpool_ops_t uct_cxi_host_mpool_ops;
 /** Enable \a pte and wait for its STATE_CHANGE on \a eq; fails on a timeout. */
 ucs_status_t uct_cxi_iface_pte_enable(uct_cxi_iface_t *iface,
                                       struct cxil_pte *pte, uct_cxi_eq_t *eq);
+
+/** Poll the TX queue, as progress does. */
+unsigned uct_cxi_iface_tx_poll(uct_cxi_iface_t *iface);
+
+/* cxi_iface_ct.c */
+void uct_cxi_iface_ct_init(uct_cxi_iface_t *iface);
+void uct_cxi_iface_ct_close(uct_cxi_iface_t *iface);
+
+/** True when every post made on \a ct has completed. Else refreshes the
+ *  count: callers poll. */
+int uct_cxi_iface_ct_idle(uct_cxi_iface_t *iface, uct_cxi_iface_ct_t *ct);
+
+/** UCS_INPROGRESS while counted posts are in flight, else the first failure
+ *  since the last call, or UCS_OK. */
+ucs_status_t uct_cxi_iface_ct_flush(uct_cxi_iface_t *iface);
+
+/** A counted post failed: its event completes it. */
+void uct_cxi_iface_ct_error(uct_cxi_iface_t *iface, const union c_event *event);
+
+/** Complete the ep flushes waiting for counted posts that have. */
+void uct_cxi_iface_ct_flushes_run(uct_cxi_iface_t *iface);
 
 /* cxi_iface.c */
 ucs_status_t

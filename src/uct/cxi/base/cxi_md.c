@@ -58,6 +58,14 @@ static ucs_config_field_t uct_cxi_md_config_table[] = {
      "  try: use a dmabuf fd when UCP provides one, else CXI_MAP_DEVICE alone",
      ucs_offsetof(uct_cxi_md_config_t, enable_dmabuf), UCS_CONFIG_TYPE_TERNARY},
 
+    {"CT_POOL", "128",
+     "Counting events this process opens on the device at most, on demand.\n"
+     "Endpoints that post many atomics or put_shorts in a row claim one each,\n"
+     "to complete them without an event per post. The NIC grants about 2000\n"
+     "per device to everything that uses the service of the job. 0: events\n"
+     "only.",
+     ucs_offsetof(uct_cxi_md_config_t, ct_pool_max), UCS_CONFIG_TYPE_UINT},
+
     {NULL}
 };
 
@@ -395,6 +403,8 @@ static void uct_cxi_md_close(uct_md_h mdh)
     if (md->rcache != NULL) {
         ucs_rcache_destroy(md->rcache);
     }
+
+    uct_cxi_ct_pool_cleanup(&md->ct_pool);
 
     ret = cxil_destroy_lni(md->cxi_lni);
     if (ret != 0) {
@@ -966,6 +976,7 @@ uct_cxi_md_open(uct_component_h component, const char *md_name,
     md->vni             = vni;
     md->pid_bits        = (uint8_t)md->cxi_dev->info.pid_bits;
     md->dmabuf_enabled  = (cfg->enable_dmabuf != UCS_NO);
+    uct_cxi_ct_pool_init(&md->ct_pool, md->cxi_lni, cfg->ct_pool_max);
 
     /* ATS replaces per-buffer pinning and takes priority over the rcache. Set
      * up before uct_md_vfs_init, destroyed before the LNI. */
@@ -1038,6 +1049,7 @@ uct_cxi_md_open(uct_component_h component, const char *md_name,
     return UCS_OK;
 
 err_destroy_lni:
+    uct_cxi_ct_pool_cleanup(&md->ct_pool);
     ret = cxil_destroy_lni(md->cxi_lni);
     if (ret != 0) {
         ucs_warn("cxil_destroy_lni failed during md_open cleanup: %s",

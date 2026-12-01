@@ -54,6 +54,21 @@ static void uct_cxi_amo_fetch_comp(uct_cxi_send_op_t *op, ucs_status_t status)
     ucs_mpool_put(desc);
 }
 
+/* The part of \a cstate and \a amo that depends on the target alone. */
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_amo_set_target(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
+                       const uct_cxi_rkey_t *rkey_p, uint64_t remote_addr,
+                       struct c_cstate_cmd *cstate, struct c_idc_amo_cmd *amo)
+{
+    cstate->event_send_disable = 1;
+    cstate->restricted         = 1;
+    cstate->index_ext          = ep->dfa_rma_idx_ext[rkey_p->lac];
+    cstate->eq                 = iface->tx_eq.evtq->eqn;
+
+    amo->idc_header.dfa           = ep->dfa_rma[rkey_p->lac];
+    amo->idc_header.remote_offset = rkey_p->iova + remote_addr;
+}
+
 /*
  * Emit \a cstate (with user_ptr and write_lac set by the caller) and \a amo,
  * ring, and account the op. UCS_ERR_NO_RESOURCE if the command queue is full.
@@ -65,19 +80,13 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
 {
     int ret;
 
-    cstate->event_send_disable = 1;
-    cstate->restricted         = 1;
-    cstate->index_ext          = ep->dfa_rma_idx_ext[rkey_p->lac];
-    cstate->eq                 = iface->tx_eq.evtq->eqn;
+    uct_cxi_amo_set_target(ep, iface, rkey_p, remote_addr, cstate, amo);
 
     ret = uct_cxi_iface_tx_cstate(iface, cstate);
     if (ucs_unlikely(ret != 0)) {
         uct_cxi_tx_emit_error(ep, "ep_atomic", ret);
         return uct_cxi_ep_no_resource(ep);
     }
-
-    amo->idc_header.dfa           = ep->dfa_rma[rkey_p->lac];
-    amo->idc_header.remote_offset = rkey_p->iova + remote_addr;
 
     ret = cxi_cq_emit_idc_amo(iface->tx.cmdq, amo, fetching);
     if (ucs_unlikely(ret != 0)) {
@@ -135,6 +144,31 @@ uct_cxi_amo_fetch_issue(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
     return UCS_INPROGRESS;
 }
 
+static int uct_cxi_emit_amo(struct cxi_cq *cq, const void *cmd,
+                            const void *data, size_t length)
+{
+    return cxi_cq_emit_idc_amo(cq, (const struct c_idc_amo_cmd*)cmd, false);
+}
+
+/* A non-fetching post completed by the counting event \a ct of its ep. */
+static ucs_status_t
+uct_cxi_amo_post_counted(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface,
+                         uct_cxi_iface_ct_t *ct, const uct_cxi_rkey_t *rkey_p,
+                         uint64_t remote_addr, struct c_idc_amo_cmd *amo)
+{
+    struct c_cstate_cmd cstate = {};
+    ucs_status_t status;
+
+    uct_cxi_amo_set_target(ep, iface, rkey_p, remote_addr, &cstate, amo);
+    status = uct_cxi_ep_post_counted(ep, iface, ct, &cstate, uct_cxi_emit_amo,
+                                     amo, NULL, 0, "ep_atomic");
+    if (ucs_likely(status == UCS_OK)) {
+        UCT_TL_EP_STAT_ATOMIC(&ep->super);
+    }
+
+    return status;
+}
+
 static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_atomic_post_common(
         uct_ep_h tl_ep, uct_atomic_op_t opcode, uint64_t value,
         uint64_t remote_addr, uct_rkey_t rkey, uint8_t amo_type)
@@ -144,16 +178,23 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_atomic_post_common(
     const uct_cxi_rkey_t *rkey_p = (const uct_cxi_rkey_t*)(uintptr_t)rkey;
     struct c_cstate_cmd cstate   = {};
     struct c_idc_amo_cmd amo     = {};
+    uct_cxi_iface_ct_t *ct;
+
+    amo.atomic_op   = uct_cxi_amo_op_table[opcode];
+    amo.atomic_type = amo_type;
+    amo.op1_word1   = value;
+
+    ct = uct_cxi_ep_ct(iface, ep);
+    if (ucs_likely(ct != NULL)) {
+        return uct_cxi_amo_post_counted(ep, iface, ct, rkey_p, remote_addr,
+                                        &amo);
+    }
 
     if (uct_cxi_iface_tx_blocked(iface, NULL)) {
         return uct_cxi_ep_no_resource(ep);
     }
 
     cstate.user_ptr = uct_cxi_ep_short_user_ptr(ep);
-
-    amo.atomic_op   = uct_cxi_amo_op_table[opcode];
-    amo.atomic_type = amo_type;
-    amo.op1_word1   = value;
 
     return uct_cxi_amo_issue(ep, iface, rkey_p, remote_addr, &cstate, &amo,
                              false);

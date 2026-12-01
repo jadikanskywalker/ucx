@@ -17,6 +17,8 @@
 
 #include <cxi_prov_hw.h>
 
+#include <errno.h>
+
 /**
  * Per-send tracking record, the user_ptr of its ACK/REPLY. From
  * iface->tx.op_pool, or the first field of a uct_cxi_send_desc_t for bcopy.
@@ -69,8 +71,10 @@ typedef struct uct_cxi_send_desc {
 
 /** A flush with a completion, waiting for the sends before it to finish. */
 typedef struct uct_cxi_flush {
-    ucs_queue_elem_t queue;
-    uct_completion_t *comp;
+    ucs_queue_elem_t  queue;
+    uct_completion_t  *comp;
+    /* The flushed ep, set while it waits on its counted posts */
+    struct uct_cxi_ep *ep;
 } uct_cxi_flush_t;
 
 
@@ -116,6 +120,9 @@ typedef struct uct_cxi_ep {
     uint8_t pending_running;
     /* The one-time rendezvous-header announce has been sent */
     uint8_t rndv_hdr_announced;
+    /* Its counting event, in the iface's tx.ct.slots, or
+     * UCT_CXI_CT_NONE */
+    uint16_t ct;
 } uct_cxi_ep_t;
 
 static UCS_F_ALWAYS_INLINE uct_cxi_iface_t *uct_cxi_ep_iface(uct_cxi_ep_t *ep)
@@ -278,6 +285,12 @@ uct_cxi_iface_tx_blocked(const uct_cxi_iface_t *iface,
 /* Set in the user_ptr of a control message: the address of its request. Sends
  * with a send op have neither this bit nor UCT_CXI_USER_PTR_SHORT. */
 #define UCT_CXI_USER_PTR_CTRL 2ULL
+
+/* The low bits of the user_ptr of a counted post, above them the index
+ * of its counting event: only its failure event carries it. No other user_ptr
+ * has all of SHORT, TAG and CTRL set. */
+#define UCT_CXI_USER_PTR_CT       7ULL
+#define UCT_CXI_USER_PTR_CT_SHIFT 8
 
 #define UCT_CXI_USER_PTR_UNITS_SHIFT 56
 #define UCT_CXI_USER_PTR_UNITS_MASK  0x7fULL
@@ -552,6 +565,74 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_idc_send(
     return UCS_OK;
 }
 
+/** Emit \a cmd (and its inline \a data) of a restricted short on \a cq. */
+typedef int (*uct_cxi_emit_fn_t)(struct cxi_cq *cq, const void *cmd,
+                                 const void *data, size_t length);
+
+/*
+ * Post the restricted short \a cmd, whose c_state \a cstate has its target
+ * set, completed by the counting event \a ct of \a ep: no event on success, no
+ * accounting per send. A full command queue is waited out here: the NIC drains
+ * it without software, and a refusal would queue the post.
+ */
+static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_ep_post_counted(
+        uct_cxi_ep_t *ep, uct_cxi_iface_t *iface, uct_cxi_iface_ct_t *ct,
+        struct c_cstate_cmd *cstate, uct_cxi_emit_fn_t emit, const void *cmd,
+        const void *data, size_t length, const char *what)
+{
+    ucs_time_t deadline = 0;
+    unsigned batch;
+    int ret;
+
+    cstate->user_ptr = ((uint64_t)ct->idx << UCT_CXI_USER_PTR_CT_SHIFT) |
+                       UCT_CXI_USER_PTR_CT;
+    cstate->event_success_disable = 1;
+    cstate->event_ct_ack          = 1;
+    cstate->ct                    = ct->hw->ctn;
+
+    for (;;) {
+        ret = uct_cxi_iface_tx_cstate(iface, cstate);
+        if (ucs_likely(ret == 0)) {
+            ret = emit(iface->tx.cmdq, cmd, data, length);
+            if (ucs_likely(ret == 0)) {
+                break;
+            }
+        }
+
+        if (ucs_unlikely(ret != -ENOSPC)) {
+            uct_cxi_tx_emit_error(ep, what, ret);
+            return uct_cxi_ep_no_resource(ep);
+        }
+
+        /* Queue full: ring what is in it and let the NIC drain it. */
+        uct_cxi_iface_tx_ring_doorbell(iface);
+        if (deadline == 0) {
+            deadline = ucs_get_time() + ucs_time_from_sec(1.0);
+        } else if (ucs_get_time() > deadline) {
+            uct_cxi_tx_emit_error(ep, what, ret);
+            return uct_cxi_ep_no_resource(ep);
+        }
+    }
+
+    /* Counted posts are not in tx.outstanding, which tells a burst apart for
+     * uct_cxi_iface_ring_batch(): an ep with a counter is posting back to
+     * back already. */
+    batch = iface->tx.ring_batching ? UCT_CXI_BURST_BATCH : 1;
+    if (++iface->tx.unrung >= batch) {
+        uct_cxi_iface_tx_ring_doorbell(iface);
+    }
+
+    ct->posted++;
+    ct->ref = 1;
+    if (ucs_unlikely(!ct->active)) {
+        ct->active = 1;
+        ucs_list_add_tail(&iface->tx.ct.active, &ct->link);
+    }
+
+    ep->no_resource = 0;
+    return UCS_OK;
+}
+
 BEGIN_C_DECLS
 
 /** Completion handler of a send whose desc only needs returning to its pool. */
@@ -580,6 +661,27 @@ void uct_cxi_iface_ep_drain(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep,
  * Returns 1 if the send can be retried.
  */
 int uct_cxi_iface_tx_reap(uct_cxi_iface_t *iface);
+
+/** Claim a counter for the posts of \a ep if it posts back to back, else NULL:
+ *  the post then raises an event. */
+uct_cxi_iface_ct_t *
+uct_cxi_iface_ct_claim(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep);
+
+/** The counter \a ep posts on, claiming one if need be; NULL: use events. */
+static UCS_F_ALWAYS_INLINE uct_cxi_iface_ct_t *
+uct_cxi_ep_ct(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep)
+{
+    return (ep->ct != UCT_CXI_CT_NONE) ? &iface->tx.ct.slots[ep->ct] :
+                                         uct_cxi_iface_ct_claim(iface, ep);
+}
+
+/** True once every counted post of \a ep has completed; *status_p is then the
+ *  first failure since the last time, or UCS_OK. */
+int uct_cxi_iface_ct_done(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep,
+                          ucs_status_t *status_p);
+
+/** \a ep is destroyed: drop its flushes, leave its counter to be stolen. */
+void uct_cxi_iface_ct_ep_destroy(uct_cxi_iface_t *iface, uct_cxi_ep_t *ep);
 
 /** Drop the flushes of \a ep without completing them (the iface is closing). */
 void uct_cxi_ep_flush_discard(uct_cxi_ep_t *ep);
