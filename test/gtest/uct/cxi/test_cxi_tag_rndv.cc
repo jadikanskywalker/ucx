@@ -37,6 +37,7 @@ extern "C" {
 }
 
 #include <cstring>
+#include <sys/mman.h>
 #include <vector>
 #include <unistd.h>
 
@@ -370,6 +371,93 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched) {
  * -------------------------------------------------------------------------
  */
 
+/* A huge-page buffer is on another LAC. Its rendezvous takes an id of that
+ * LAC's block and a source LE posted by the first send (which is turned away
+ * until it has linked); the receiver's Get then finds its data through it. */
+UCS_TEST_P(test_cxi_tag_rndv, huge_page_lac_source) {
+    static const uct_tag_t TAG = 0xAC11223344556677ULL;
+    static const size_t HUGE   = 2 * UCS_MBYTE;
+    static const size_t LEN    = 64 * UCS_KBYTE;
+    static const uint8_t FILL  = 0x7E;
+
+    void *huge = mmap(NULL, HUGE, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
+    if (huge == MAP_FAILED) {
+        UCS_TEST_SKIP_R("no huge pages");
+    }
+    memset(huge, FILL, HUGE);
+
+    cxi_connect(sender(), 0, receiver());
+    uct_ep_h ep = sender().ep(0);
+
+    uct_mem_h tx_memh = reg(sender(), huge, LEN);
+    const unsigned lac =
+            reinterpret_cast<uct_cxi_mem_handle_t*>(tx_memh)->cxi_md->lac;
+    if (lac == 0) {
+        dereg(sender(), tx_memh);
+        munmap(huge, HUGE);
+        UCS_TEST_SKIP_R("huge-page registration stayed on LAC 0");
+    }
+    UCS_TEST_MESSAGE << "huge-page source on lac " << lac;
+
+    std::vector<uint8_t> rx_buf(LEN, 0);
+    uct_mem_h rx_memh = reg(receiver(), rx_buf.data(), LEN);
+    uct_cxi_tag_recv_ctx rctx;
+    init_recv_ctx(rctx);
+
+    uct_iov_t riov;
+    riov.buffer = rx_buf.data();
+    riov.length = LEN;
+    riov.memh   = rx_memh;
+    riov.stride = 0;
+    riov.count  = 1;
+    ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
+                                           UCS_MASK(64), &riov, 1,
+                                           &rctx.super));
+
+    uct_cxi_rndv_send_ctx sctx;
+    init_rndv_send_ctx(sctx);
+
+    uct_iov_t siov;
+    siov.buffer = huge;
+    siov.length = LEN;
+    siov.memh   = tx_memh;
+    siov.stride = 0;
+    siov.count  = 1;
+
+    std::vector<uint8_t> hdr = pack_rndv_hdr(0x1111111111111111ULL, TAG, 1);
+    ucs_time_t deadline      = ucs_get_time() + ucs_time_from_sec(5.0);
+    ucs_status_ptr_t sp;
+
+    do {
+        sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(), &siov, 1, 0,
+                                   &sctx.super);
+        if (!UCS_PTR_IS_ERR(sp) ||
+            (UCS_PTR_STATUS(sp) != UCS_ERR_NO_RESOURCE)) {
+            break;
+        }
+        uct_iface_progress(sender().iface());
+    } while (ucs_get_time() < deadline);
+
+    ASSERT_FALSE(UCS_PTR_IS_ERR(sp))
+            << "rndv_zcopy failed: " << ucs_status_string(UCS_PTR_STATUS(sp));
+
+    const unsigned id = static_cast<uct_cxi_rdzv_op_t*>(sp)->id;
+    EXPECT_GE(id, UCT_CXI_RDZV_IDS_LAC0) << "id of the LAC 0 block";
+    EXPECT_EQ(lac, 1 + (id - UCT_CXI_RDZV_IDS_LAC0) / UCT_CXI_RDZV_IDS_PER_LAC);
+
+    poll_until(rctx.completed);
+    poll_until(sctx.fired);
+    EXPECT_EQ(UCS_OK, rctx.status);
+    EXPECT_EQ(UCS_OK, sctx.super.status);
+    EXPECT_EQ(std::vector<uint8_t>(LEN, FILL), rx_buf);
+
+    dereg(receiver(), rx_memh);
+    dereg(sender(), tx_memh);
+    flush_ep(sender(), ep);
+    munmap(huge, HUGE);
+}
+
 /* A send finding no free rendezvous id is turned away with NO_RESOURCE (UCP
  * queues it); any other status is fatal in UCP. */
 UCS_TEST_P(test_cxi_tag_rndv, ids_exhausted_is_no_resource) {
@@ -391,7 +479,7 @@ UCS_TEST_P(test_cxi_tag_rndv, ids_exhausted_is_no_resource) {
 
     uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
     uct_ep_h ep             = sender().ep(0);
-    const uint32_t free_ids = siface->rdzv.free_count;
+    const uint32_t free_ids = siface->rdzv.free_count[0];
     ASSERT_GT(free_ids, 0u);
 
     tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
@@ -406,14 +494,14 @@ UCS_TEST_P(test_cxi_tag_rndv, ids_exhausted_is_no_resource) {
 
     std::vector<uint8_t> hdr = pack_rndv_hdr(0x1111111111111111ULL, TAG, 1);
 
-    siface->rdzv.free_count = 0;
+    siface->rdzv.free_count[0] = 0;
     ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(),
                                                 &siov, 1, 0, &sctx.super);
-    siface->rdzv.free_count = free_ids;
+    siface->rdzv.free_count[0] = free_ids;
 
     ASSERT_TRUE(UCS_PTR_IS_ERR(sp));
     EXPECT_EQ(UCS_ERR_NO_RESOURCE, UCS_PTR_STATUS(sp));
-    EXPECT_EQ(free_ids, siface->rdzv.free_count) << "a refusal took an id";
+    EXPECT_EQ(free_ids, siface->rdzv.free_count[0]) << "a refusal took an id";
 
     /* With an id back, the same send goes through. */
     sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(), &siov, 1, 0,

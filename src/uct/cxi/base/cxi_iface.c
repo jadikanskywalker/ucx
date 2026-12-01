@@ -2205,6 +2205,14 @@ uct_cxi_iface_handle_rx_event(uct_cxi_iface_t *iface,
             uct_cxi_iface_event_unhandled(&iface->rx_eq, event);
         }
         break;
+    case C_EVENT_LINK:
+        /* The source LE of a LAC, posted by the first send from it */
+        if (ucs_likely(event->tgt_long.ptlte_index == iface->rdzv.ptn)) {
+            uct_cxi_iface_tag_handle_rdzv_link(iface, event);
+        } else {
+            uct_cxi_iface_event_unhandled(&iface->rx_eq, event);
+        }
+        break;
     case C_EVENT_SEARCH:
         if (event->tgt_long.ptlte_index != iface->tag.ptn) {
             uct_cxi_iface_event_unhandled(&iface->rx_eq, event);

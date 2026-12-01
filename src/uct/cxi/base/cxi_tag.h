@@ -138,6 +138,18 @@ typedef struct uct_cxi_tag_ctx_priv {
 #define UCT_CXI_RDZV_MAX_OUTSTANDING_MAX 256u
 
 /*
+ * The LAC of an exposed buffer rides in its rendezvous id. The Get that reads
+ * the buffer carries only that id (and the top 16 bits of the Put's match
+ * bits, which are the user's tag), and the source LE of the buffer's LAC must
+ * be the one that matches it. LAC 0 owns the ids below 128, LAC n >= 1 owns
+ * UCT_CXI_RDZV_IDS_PER_LAC of them from 128 + (n - 1) * UCT_CXI_RDZV_IDS_PER_LAC.
+ */
+#define UCT_CXI_RDZV_IDS_LAC0    128u
+#define UCT_CXI_RDZV_IDS_PER_LAC 16u
+#define UCT_CXI_RDZV_IDS_TOTAL \
+    (UCT_CXI_RDZV_IDS_LAC0 + (UCT_CXI_MAX_LACS - 1) * UCT_CXI_RDZV_IDS_PER_LAC)
+
+/*
  * An outstanding uct_ep_tag_rndv_zcopy() exposure; UCP's handle is
  * &iface->rdzv.ops[id].
  *
@@ -343,6 +355,9 @@ void uct_cxi_iface_tag_handle_rdzv_reply(uct_cxi_iface_t *iface,
                                          const union c_event *event);
 
 /* C_EVENT_GET on iface->rdzv.pte: a peer's Get read our exposed LE */
+void uct_cxi_iface_tag_handle_rdzv_link(uct_cxi_iface_t *iface,
+                                        const union c_event *event);
+
 void uct_cxi_iface_tag_handle_rdzv_get(uct_cxi_iface_t *iface,
                                        const union c_event *event);
 

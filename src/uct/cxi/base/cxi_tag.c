@@ -613,6 +613,120 @@ static void uct_cxi_iface_rdzv_table_cleanup(uct_cxi_iface_t *self)
     self->rdzv.addr_table = NULL;
 }
 
+/* First id of the block that \a lac owns, and how many it has. */
+static UCS_F_ALWAYS_INLINE unsigned uct_cxi_rdzv_id_base(uint8_t lac)
+{
+    return (lac == 0) ? 0 :
+                        (UCT_CXI_RDZV_IDS_LAC0 +
+                         (lac - 1u) * UCT_CXI_RDZV_IDS_PER_LAC);
+}
+
+static UCS_F_ALWAYS_INLINE unsigned uct_cxi_rdzv_id_count(uint8_t lac)
+{
+    return (lac == 0) ? UCT_CXI_RDZV_IDS_LAC0 : UCT_CXI_RDZV_IDS_PER_LAC;
+}
+
+static UCS_F_ALWAYS_INLINE uint8_t uct_cxi_rdzv_id_lac(unsigned id)
+{
+    return (id < UCT_CXI_RDZV_IDS_LAC0) ?
+                   0 :
+                   (uint8_t)(1 + (id - UCT_CXI_RDZV_IDS_LAC0) /
+                                         UCT_CXI_RDZV_IDS_PER_LAC);
+}
+
+/* A free id of \a lac's block, or -1. */
+static UCS_F_ALWAYS_INLINE int
+uct_cxi_rdzv_id_alloc(uct_cxi_iface_t *iface, uint8_t lac)
+{
+    if (ucs_unlikely(iface->rdzv.free_count[lac] == 0)) {
+        return -1;
+    }
+
+    return iface->rdzv.free_ids[uct_cxi_rdzv_id_base(lac) +
+                                --iface->rdzv.free_count[lac]];
+}
+
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_rdzv_id_free(uct_cxi_iface_t *iface, unsigned id)
+{
+    uint8_t lac = uct_cxi_rdzv_id_lac(id);
+
+    iface->rdzv.free_ids[uct_cxi_rdzv_id_base(lac) +
+                         iface->rdzv.free_count[lac]++] = (uint8_t)id;
+}
+
+/*
+ * The source LE of \a lac: the Get of an id in the block of that LAC finds it,
+ * and the buffer address resolves through the LAC. Fully wildcarded
+ * and unrestricted-flavored otherwise, as libfabric's default one. match_id
+ * must be ANY, as zero matches one bogus initiator. No link event: LAC 0's
+ * is waited for when the PTE is enabled.
+ */
+static void
+uct_cxi_rdzv_le_init(struct c_target_cmd *le, uint16_t ptn, uint8_t lac)
+{
+    /* Bit 7 splits LAC 0 off; the others also match three bits of the id. */
+    uint64_t id_mask = (lac == 0) ? 0x80 : 0xF0;
+
+    memset(le, 0, sizeof(*le));
+    le->command.opcode       = C_CMD_TGT_APPEND;
+    le->ptl_list             = C_PTL_LIST_PRIORITY;
+    le->ptlte_index          = ptn;
+    le->op_get               = 1;
+    le->unrestricted_body_ro = 1;
+    le->unrestricted_end_ro  = 1;
+    le->event_link_disable   = 1;
+    le->event_unlink_disable = 1;
+    le->lac                  = lac;
+    le->length               = (1ULL << 56) - 1;
+    le->match_id             = CXI_MATCH_ID_ANY;
+    le->match_bits           = uct_cxi_rdzv_id_base(lac);
+    le->ignore_bits          = ~id_mask;
+}
+
+/*
+ * Post the source LE of \a lac, if not yet, when a send from a registration on
+ * it finds the LE missing: it exists only once a registration on the LAC does.
+ * Its LINK event (uct_cxi_iface_tag_handle_rdzv_link) makes the LAC ready.
+ */
+static ucs_status_t
+uct_cxi_iface_rdzv_post_lac(uct_cxi_iface_t *iface, uint8_t lac)
+{
+    struct c_target_cmd le;
+    ucs_status_t status;
+
+    if (iface->rdzv.lac_posted & UCS_BIT(lac)) {
+        return UCS_OK;
+    }
+
+    uct_cxi_rdzv_le_init(&le, iface->rdzv.pte->ptn, lac);
+    le.event_link_disable = 0;
+    le.buffer_id          = lac;
+    status                = uct_cxi_iface_tgt_post(iface, &le);
+    if (status == UCS_OK) {
+        iface->rdzv.lac_posted |= UCS_BIT(lac);
+    }
+    return status;
+}
+
+/* C_EVENT_LINK on the rendezvous PTE: the source LE of buffer_id's LAC. */
+void uct_cxi_iface_tag_handle_rdzv_link(uct_cxi_iface_t *iface,
+                                        const union c_event *event)
+{
+    uint8_t lac = (uint8_t)event->tgt_long.buffer_id;
+
+    ucs_assert(lac < UCT_CXI_MAX_LACS);
+    if (ucs_unlikely(cxi_event_rc(event) != C_RC_OK)) {
+        /* The next send posts it again */
+        ucs_error("cxi rdzv source LE of lac %u failed to link: rc=%d",
+                  (unsigned)lac, cxi_event_rc(event));
+        iface->rdzv.lac_posted &= ~UCS_BIT(lac);
+        return;
+    }
+
+    iface->rdzv.lac_ready |= UCS_BIT(lac);
+}
+
 /*
  * Open the rendezvous source-exposure PTE: matching mode, one persistent
  * wildcard LE over the whole address range (as libfabric). Matching mode puts
@@ -627,10 +741,14 @@ uct_cxi_iface_open_rdzv_pte(uct_cxi_iface_t *self, struct cxil_lni *lni)
         .is_matching = 1,
         .en_flowctrl = 1
     };
-    struct c_target_cmd le           = {};
+    struct c_target_cmd le;
     ucs_status_t status;
     uint32_t i;
+    uint8_t lac;
     int ret;
+
+    UCS_STATIC_ASSERT(UCT_CXI_RDZV_IDS_TOTAL <=
+                      UCT_CXI_RDZV_MAX_OUTSTANDING_MAX);
 
     memset(&self->rdzv, 0, sizeof(self->rdzv));
     self->rdzv.ptn = -1;
@@ -638,22 +756,26 @@ uct_cxi_iface_open_rdzv_pte(uct_cxi_iface_t *self, struct cxil_lni *lni)
     self->rdzv.max_outstanding = ucs_min(self->tag.max_outstanding,
                                          UCT_CXI_RDZV_MAX_OUTSTANDING_MAX);
 
-    self->rdzv.ops = ucs_calloc(self->rdzv.max_outstanding,
+    self->rdzv.ops = ucs_calloc(UCT_CXI_RDZV_MAX_OUTSTANDING_MAX,
                                 sizeof(*self->rdzv.ops), "cxi-rdzv-ops");
     if (self->rdzv.ops == NULL) {
         return UCS_ERR_NO_MEMORY;
     }
-    self->rdzv.free_ids = ucs_malloc(self->rdzv.max_outstanding *
+    self->rdzv.free_ids = ucs_malloc(UCT_CXI_RDZV_MAX_OUTSTANDING_MAX *
                                              sizeof(*self->rdzv.free_ids),
                                      "cxi-rdzv-free-ids");
     if (self->rdzv.free_ids == NULL) {
         status = UCS_ERR_NO_MEMORY;
         goto err_free_ops;
     }
-    for (i = 0; i < self->rdzv.max_outstanding; i++) {
-        self->rdzv.free_ids[i] = i;
+    for (lac = 0; lac < UCT_CXI_MAX_LACS; lac++) {
+        self->rdzv.free_count[lac] = ucs_min(uct_cxi_rdzv_id_count(lac),
+                                             self->rdzv.max_outstanding);
+        for (i = 0; i < self->rdzv.free_count[lac]; i++) {
+            self->rdzv.free_ids[uct_cxi_rdzv_id_base(lac) + i] =
+                    uct_cxi_rdzv_id_base(lac) + i;
+        }
     }
-    self->rdzv.free_count = self->rdzv.max_outstanding;
 
     status = uct_cxi_iface_rdzv_table_init(self, lni);
     if (status != UCS_OK) {
@@ -686,20 +808,8 @@ uct_cxi_iface_open_rdzv_pte(uct_cxi_iface_t *self, struct cxil_lni *lni)
         goto err_unmap_pte;
     }
 
-    /* The whole-LAC catch-all LE: fully wildcarded and unrestricted-flavored,
-     * as libfabric's default one. match_id must be ANY, as zero matches one
-     * bogus initiator. */
-    le.command.opcode       = C_CMD_TGT_APPEND;
-    le.ptl_list             = C_PTL_LIST_PRIORITY;
-    le.ptlte_index          = self->rdzv.pte->ptn;
-    le.op_get               = 1;
-    le.unrestricted_body_ro = 1;
-    le.unrestricted_end_ro  = 1;
-    le.event_link_disable   = 1;
-    le.event_unlink_disable = 1;
-    le.length               = (1ULL << 56) - 1;
-    le.match_id             = CXI_MATCH_ID_ANY;
-    le.ignore_bits          = UINT64_MAX;
+    /* LAC 0's LE, up before any registration */
+    uct_cxi_rdzv_le_init(&le, self->rdzv.pte->ptn, 0);
 
     ret = cxi_cq_emit_target(self->tgt.cmdq, &le);
     if (ret != 0) {
@@ -709,7 +819,9 @@ uct_cxi_iface_open_rdzv_pte(uct_cxi_iface_t *self, struct cxil_lni *lni)
     }
     cxi_cq_ring(self->tgt.cmdq);
 
-    self->rdzv.enabled = 1;
+    self->rdzv.lac_posted = UCS_BIT(0);
+    self->rdzv.lac_ready  = UCS_BIT(0);
+    self->rdzv.enabled    = 1;
     ucs_debug("cxi rdzv PTE ptn %u enabled", self->rdzv.pte->ptn);
     return UCS_OK;
 
@@ -2706,8 +2818,8 @@ void uct_cxi_rdzv_put_ack_comp(uct_cxi_send_op_t *op, ucs_status_t status)
     }
 
     ucs_error("cxi tag rndv put ack failed: %s", ucs_status_string(status));
-    rop->valid                                     = 0;
-    iface->rdzv.free_ids[iface->rdzv.free_count++] = rop->id;
+    rop->valid = 0;
+    uct_cxi_rdzv_id_free(iface, rop->id);
     if (rop->comp != NULL) {
         uct_invoke_completion(rop->comp, status);
     }
@@ -2739,7 +2851,8 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
     uint64_t local_addr;
     uint64_t header_data;
     ucs_status_t status;
-    uint32_t id;
+    uint8_t lac;
+    int id;
     int credited;
 
     if (ucs_unlikely(iovcnt != 1ul)) {
@@ -2777,10 +2890,20 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
 
     /* UCP treats anything but NO_RESOURCE as fatal; ids come back as the
      * peers' Gets land. */
-    if (ucs_unlikely(iface->rdzv.free_count == 0)) {
+    lac = memh->cxi_md->lac;
+    if (ucs_unlikely(!(iface->rdzv.lac_ready & UCS_BIT(lac)))) {
+        /* The LE of this LAC is posted now: send again once it has linked */
+        status = uct_cxi_iface_rdzv_post_lac(iface, lac);
+        if (status != UCS_OK) {
+            return UCS_STATUS_PTR(status);
+        }
         return UCS_STATUS_PTR(uct_cxi_ep_no_resource(ep));
     }
-    id  = iface->rdzv.free_ids[--iface->rdzv.free_count];
+
+    id = uct_cxi_rdzv_id_alloc(iface, lac);
+    if (ucs_unlikely(id < 0)) {
+        return UCS_STATUS_PTR(uct_cxi_ep_no_resource(ep));
+    }
     rop = &iface->rdzv.ops[id];
 
     local_addr = uct_cxi_mem_iova(memh, iov[0].buffer);
@@ -2810,8 +2933,8 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
 
     status = uct_cxi_ep_dma_post(ep, iface, &cmd, "tag_rndv_zcopy");
     if (ucs_unlikely(status != UCS_OK)) {
-        rop->valid                                     = 0;
-        iface->rdzv.free_ids[iface->rdzv.free_count++] = id;
+        rop->valid = 0;
+        uct_cxi_rdzv_id_free(iface, id);
         return UCS_STATUS_PTR(status);
     }
 
@@ -2835,8 +2958,8 @@ ucs_status_t uct_cxi_ep_tag_rndv_cancel(uct_ep_h tl_ep, void *op)
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
     uct_cxi_rdzv_op_t *rop = (uct_cxi_rdzv_op_t*)op;
 
-    rop->valid                                     = 0;
-    iface->rdzv.free_ids[iface->rdzv.free_count++] = rop->id;
+    rop->valid = 0;
+    uct_cxi_rdzv_id_free(iface, rop->id);
     return UCS_OK;
 }
 
@@ -2861,16 +2984,17 @@ void uct_cxi_iface_tag_handle_rdzv_get(uct_cxi_iface_t *iface,
         return;
     }
 
-    if ((id >= iface->rdzv.max_outstanding) || !iface->rdzv.ops[id].valid) {
+    if ((id >= UCT_CXI_RDZV_MAX_OUTSTANDING_MAX) ||
+        !iface->rdzv.ops[id].valid) {
         ucs_trace("cxi tag rndv got stale id %u: no matching outstanding "
                   "rndv_zcopy, already cancelled?",
                   id);
         return;
     }
 
-    rop                                            = &iface->rdzv.ops[id];
-    rop->valid                                     = 0;
-    iface->rdzv.free_ids[iface->rdzv.free_count++] = id;
+    rop        = &iface->rdzv.ops[id];
+    rop->valid = 0;
+    uct_cxi_rdzv_id_free(iface, id);
     status = uct_cxi_rc_to_status(cxi_event_rc(event));
     ucs_trace("cxi tag rndv got id %u len %u rc %d", id, rop->length,
               cxi_event_rc(event));

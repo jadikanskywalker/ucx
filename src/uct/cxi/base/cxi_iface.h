@@ -562,9 +562,11 @@ struct uct_cxi_iface {
     } tag;
 
     /* Rendezvous source-exposure portal (pid_offset = rdzv_get_idx, fixed by
-     * hardware), as libfabric's: one wildcard LE, op_get only. Matching mode
-     * puts the Get on the wire format that carries match_bits. LAC 0, opened
-     * with tag offload (cxi_tag.c). */
+     * hardware), as libfabric's: op_get only, and an LE per LAC that matches
+     * the ids of that LAC (UCT_CXI_RDZV_IDS_LAC0). Matching mode puts the Get
+     * on the wire format that carries match_bits. Opened with tag offload
+     * (cxi_tag.c); the LE of LAC 0 with it, the others at the first send from
+     * a registration on that LAC. */
     struct {
         /* NULL until HW tag offload is enabled */
         struct cxil_pte        *pte;
@@ -573,14 +575,19 @@ struct uct_cxi_iface {
         struct cxil_pte_map    *pte_map;
         int                    enabled;
 
-        /* Outstanding rndv sends by a dense id that the C_EVENT_GET
-         * match_bits carry back, at most UCT_CXI_RDZV_MAX_OUTSTANDING_MAX
-         * (the id is 8 bits). [max_outstanding] */
+        /* Outstanding rndv sends by the id that the C_EVENT_GET match_bits
+         * carry back (8 bits, laid out by LAC as in cxi_tag.h).
+         * [UCT_CXI_RDZV_MAX_OUTSTANDING_MAX] */
         struct uct_cxi_rdzv_op *ops;
-        /* Stack of free indices into ops[] */
-        uint32_t               *free_ids;
-        uint32_t               free_count;
+        /* The free ids: for each LAC a stack at the start of its block of
+         * ids, free_count[lac] deep. [UCT_CXI_RDZV_MAX_OUTSTANDING_MAX] */
+        uint8_t                *free_ids;
+        uint32_t               free_count[UCT_CXI_MAX_LACS];
+        /* Most ids a LAC has */
         uint32_t               max_outstanding;
+        /* LACs whose source LE has been posted, and has linked */
+        uint8_t                lac_posted;
+        uint8_t                lac_ready;
 
         /* addr_table[id]: IOVA of the buffer rendezvous id exposes, for a
          * peer's RMA Get (the hardware gives a target no source address for an
