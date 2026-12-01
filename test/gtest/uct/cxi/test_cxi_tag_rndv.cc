@@ -370,6 +370,79 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched) {
  * -------------------------------------------------------------------------
  */
 
+/* A send finding no free rendezvous id is turned away with NO_RESOURCE (UCP
+ * queues it); any other status is fatal in UCP. */
+UCS_TEST_P(test_cxi_tag_rndv, ids_exhausted_is_no_resource) {
+    static const uct_tag_t TAG  = 0xAB11223344556677ULL;
+    static const size_t PAY_LEN = 512;
+
+    std::vector<uint8_t> rx_buf(PAY_LEN, 0);
+    std::vector<uint8_t> tx_buf(PAY_LEN, 0x3C);
+    uct_mem_h rx_memh, tx_memh;
+    uct_cxi_tag_recv_ctx rctx;
+    uct_cxi_rndv_send_ctx sctx;
+
+    /* A first rendezvous brings the peer up and announces the header, so
+     * the refusal below can only come from the ids. */
+    do_rndv_zcopy(PAY_LEN, PAY_LEN, TAG, rctx, sctx, rx_buf, tx_buf, rx_memh,
+                  tx_memh);
+    dereg(receiver(), rx_memh);
+    dereg(sender(), tx_memh);
+
+    uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+    uct_ep_h ep             = sender().ep(0);
+    const uint32_t free_ids = siface->rdzv.free_count;
+    ASSERT_GT(free_ids, 0u);
+
+    tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
+    init_rndv_send_ctx(sctx);
+
+    uct_iov_t siov;
+    siov.buffer = tx_buf.data();
+    siov.length = PAY_LEN;
+    siov.memh   = tx_memh;
+    siov.stride = 0;
+    siov.count  = 1;
+
+    std::vector<uint8_t> hdr = pack_rndv_hdr(0x1111111111111111ULL, TAG, 1);
+
+    siface->rdzv.free_count = 0;
+    ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(),
+                                                &siov, 1, 0, &sctx.super);
+    siface->rdzv.free_count = free_ids;
+
+    ASSERT_TRUE(UCS_PTR_IS_ERR(sp));
+    EXPECT_EQ(UCS_ERR_NO_RESOURCE, UCS_PTR_STATUS(sp));
+    EXPECT_EQ(free_ids, siface->rdzv.free_count) << "a refusal took an id";
+
+    /* With an id back, the same send goes through. */
+    sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(), &siov, 1, 0,
+                               &sctx.super);
+    ASSERT_FALSE(UCS_PTR_IS_ERR(sp));
+
+    uct_cxi_tag_recv_ctx rctx2;
+    std::vector<uint8_t> rx_buf2(PAY_LEN, 0);
+    rx_memh = reg(receiver(), rx_buf2.data(), PAY_LEN);
+    init_recv_ctx(rctx2);
+
+    uct_iov_t riov;
+    riov.buffer = rx_buf2.data();
+    riov.length = PAY_LEN;
+    riov.memh   = rx_memh;
+    riov.stride = 0;
+    riov.count  = 1;
+    ASSERT_UCS_OK(uct_iface_tag_recv_zcopy(receiver().iface(), TAG,
+                                           UCS_MASK(64), &riov, 1,
+                                           &rctx2.super));
+    poll_until(rctx2.completed);
+    poll_until(sctx.fired);
+    EXPECT_EQ(UCS_OK, sctx.super.status);
+
+    dereg(receiver(), rx_memh);
+    dereg(sender(), tx_memh);
+    flush_ep(sender(), ep);
+}
+
 UCS_TEST_P(test_cxi_tag_rndv, multiple_outstanding) {
     static const size_t N       = 8;
     static const size_t PAY_LEN = 1024;

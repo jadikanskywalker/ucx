@@ -2775,8 +2775,10 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
         return UCS_STATUS_PTR(status);
     }
 
+    /* UCP treats anything but NO_RESOURCE as fatal; ids come back as the
+     * peers' Gets land. */
     if (ucs_unlikely(iface->rdzv.free_count == 0)) {
-        return UCS_STATUS_PTR(UCS_ERR_EXCEEDS_LIMIT);
+        return UCS_STATUS_PTR(uct_cxi_ep_no_resource(ep));
     }
     id  = iface->rdzv.free_ids[--iface->rdzv.free_count];
     rop = &iface->rdzv.ops[id];
