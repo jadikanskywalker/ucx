@@ -565,8 +565,8 @@ struct uct_cxi_iface {
      * hardware), as libfabric's: op_get only, and an LE per LAC that matches
      * the ids of that LAC (UCT_CXI_RDZV_IDS_LAC0). Matching mode puts the Get
      * on the wire format that carries match_bits. Opened with tag offload
-     * (cxi_tag.c); the LE of LAC 0 with it, the others at the first send from
-     * a registration on that LAC. */
+     * (cxi_tag.c); the LE of LAC 0 with it, the others posted by the md when a
+     * registration lands on the LAC (cxi_lac.c). */
     struct {
         /* NULL until HW tag offload is enabled */
         struct cxil_pte        *pte;
@@ -585,7 +585,8 @@ struct uct_cxi_iface {
         uint32_t               free_count[UCT_CXI_MAX_LACS];
         /* Most ids a LAC has */
         uint32_t               max_outstanding;
-        /* LACs whose source LE has been posted, and has linked */
+        /* LACs whose source LE has been posted (under md->lac_lock), and has
+         * linked (set by progress, which sends from the LAC wait for) */
         uint8_t                lac_posted;
         uint8_t                lac_ready;
 

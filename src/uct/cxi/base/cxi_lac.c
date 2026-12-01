@@ -9,6 +9,7 @@
 
 #include "cxi_lac.h"
 #include "cxi_iface.h"
+#include "cxi_tag.h"
 
 #include <ucs/debug/log.h>
 #include <ucs/debug/memtrack_int.h>
@@ -159,7 +160,7 @@ uct_cxi_lac_admin_wait(uct_cxi_lac_admin_t *admin, uint16_t ptn, int type)
  * linked. With md->lac_lock held. Opened already is fine.
  */
 static ucs_status_t
-uct_cxi_lac_open_iface(uct_cxi_md_t *md, uct_cxi_iface_t *iface, uint8_t lac)
+uct_cxi_lac_open_rma(uct_cxi_md_t *md, uct_cxi_iface_t *iface, uint8_t lac)
 {
     struct cxi_pt_alloc_opts pt_opts = {};
     struct c_set_state_cmd ss        = {};
@@ -225,6 +226,44 @@ uct_cxi_lac_open_iface(uct_cxi_md_t *md, uct_cxi_iface_t *iface, uint8_t lac)
 err_close:
     uct_cxi_iface_close_rma_pte(iface, lac);
     return status;
+}
+
+/*
+ * Post the source LE of \a lac on the rendezvous PTE of \a iface. The PTE
+ * reports to the iface's rx_eq, so the LE's link event is the iface's to see:
+ * its progress makes the LAC ready for sends. With md->lac_lock held.
+ */
+static ucs_status_t uct_cxi_lac_post_rdzv(uct_cxi_lac_admin_t *admin,
+                                          uct_cxi_iface_t *iface, uint8_t lac)
+{
+    struct c_target_cmd le;
+    ucs_status_t status;
+
+    if (!iface->rdzv.enabled || (iface->rdzv.lac_posted & UCS_BIT(lac))) {
+        return UCS_OK;
+    }
+
+    uct_cxi_iface_rdzv_le_init(&le, iface->rdzv.pte->ptn, lac);
+    le.event_link_disable = 0;
+    le.buffer_id          = lac;
+    status                = uct_cxi_lac_admin_post(admin, &le);
+    if (status == UCS_OK) {
+        iface->rdzv.lac_posted |= UCS_BIT(lac);
+    }
+    return status;
+}
+
+static ucs_status_t
+uct_cxi_lac_open_iface(uct_cxi_md_t *md, uct_cxi_iface_t *iface, uint8_t lac)
+{
+    ucs_status_t status;
+
+    status = uct_cxi_lac_open_rma(md, iface, lac);
+    if (status != UCS_OK) {
+        return status;
+    }
+
+    return uct_cxi_lac_post_rdzv(md->lac_admin, iface, lac);
 }
 
 /*

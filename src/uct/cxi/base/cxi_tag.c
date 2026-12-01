@@ -660,10 +660,11 @@ uct_cxi_rdzv_id_free(uct_cxi_iface_t *iface, unsigned id)
  * and the buffer address resolves through the LAC. Fully wildcarded
  * and unrestricted-flavored otherwise, as libfabric's default one. match_id
  * must be ANY, as zero matches one bogus initiator. No link event: LAC 0's
- * is waited for when the PTE is enabled.
+ * is waited for when the PTE is enabled; the md asks for one for the others
+ * (cxi_lac.c).
  */
-static void
-uct_cxi_rdzv_le_init(struct c_target_cmd *le, uint16_t ptn, uint8_t lac)
+void uct_cxi_iface_rdzv_le_init(struct c_target_cmd *le, uint16_t ptn,
+                                uint8_t lac)
 {
     /* Bit 7 splits LAC 0 off; the others also match three bits of the id. */
     uint64_t id_mask = (lac == 0) ? 0x80 : 0xF0;
@@ -685,31 +686,9 @@ uct_cxi_rdzv_le_init(struct c_target_cmd *le, uint16_t ptn, uint8_t lac)
 }
 
 /*
- * Post the source LE of \a lac, if not yet, when a send from a registration on
- * it finds the LE missing: it exists only once a registration on the LAC does.
- * Its LINK event (uct_cxi_iface_tag_handle_rdzv_link) makes the LAC ready.
+ * C_EVENT_LINK on the rendezvous PTE: the source LE of buffer_id's LAC, which
+ * the md posted (cxi_lac.c). Sends from that LAC wait for it.
  */
-static ucs_status_t
-uct_cxi_iface_rdzv_post_lac(uct_cxi_iface_t *iface, uint8_t lac)
-{
-    struct c_target_cmd le;
-    ucs_status_t status;
-
-    if (iface->rdzv.lac_posted & UCS_BIT(lac)) {
-        return UCS_OK;
-    }
-
-    uct_cxi_rdzv_le_init(&le, iface->rdzv.pte->ptn, lac);
-    le.event_link_disable = 0;
-    le.buffer_id          = lac;
-    status                = uct_cxi_iface_tgt_post(iface, &le);
-    if (status == UCS_OK) {
-        iface->rdzv.lac_posted |= UCS_BIT(lac);
-    }
-    return status;
-}
-
-/* C_EVENT_LINK on the rendezvous PTE: the source LE of buffer_id's LAC. */
 void uct_cxi_iface_tag_handle_rdzv_link(uct_cxi_iface_t *iface,
                                         const union c_event *event)
 {
@@ -717,10 +696,9 @@ void uct_cxi_iface_tag_handle_rdzv_link(uct_cxi_iface_t *iface,
 
     ucs_assert(lac < UCT_CXI_MAX_LACS);
     if (ucs_unlikely(cxi_event_rc(event) != C_RC_OK)) {
-        /* The next send posts it again */
-        ucs_error("cxi rdzv source LE of lac %u failed to link: rc=%d",
+        ucs_error("cxi rdzv source LE of lac %u failed to link: rc=%d; "
+                  "rendezvous sends from it will not start",
                   (unsigned)lac, cxi_event_rc(event));
-        iface->rdzv.lac_posted &= ~UCS_BIT(lac);
         return;
     }
 
@@ -809,7 +787,7 @@ uct_cxi_iface_open_rdzv_pte(uct_cxi_iface_t *self, struct cxil_lni *lni)
     }
 
     /* LAC 0's LE, up before any registration */
-    uct_cxi_rdzv_le_init(&le, self->rdzv.pte->ptn, 0);
+    uct_cxi_iface_rdzv_le_init(&le, self->rdzv.pte->ptn, 0);
 
     ret = cxi_cq_emit_target(self->tgt.cmdq, &le);
     if (ret != 0) {
@@ -2892,11 +2870,8 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
      * peers' Gets land. */
     lac = memh->cxi_md->lac;
     if (ucs_unlikely(!(iface->rdzv.lac_ready & UCS_BIT(lac)))) {
-        /* The LE of this LAC is posted now: send again once it has linked */
-        status = uct_cxi_iface_rdzv_post_lac(iface, lac);
-        if (status != UCS_OK) {
-            return UCS_STATUS_PTR(status);
-        }
+        /* The md posted this LAC's LE with the registration; it has not
+         * linked yet */
         return UCS_STATUS_PTR(uct_cxi_ep_no_resource(ep));
     }
 

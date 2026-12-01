@@ -372,8 +372,9 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched) {
  */
 
 /* A huge-page buffer is on another LAC. Its rendezvous takes an id of that
- * LAC's block and a source LE posted by the first send (which is turned away
- * until it has linked); the receiver's Get then finds its data through it. */
+ * LAC's block, and the source LE the md posted with the registration (a send
+ * before that has linked is turned away); the receiver's Get then finds its
+ * data through it. */
 UCS_TEST_P(test_cxi_tag_rndv, huge_page_lac_source) {
     static const uct_tag_t TAG = 0xAC11223344556677ULL;
     static const size_t HUGE   = 2 * UCS_MBYTE;

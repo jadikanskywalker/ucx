@@ -355,6 +355,10 @@ void uct_cxi_iface_tag_handle_rdzv_reply(uct_cxi_iface_t *iface,
                                          const union c_event *event);
 
 /* C_EVENT_GET on iface->rdzv.pte: a peer's Get read our exposed LE */
+/** Fill \a le as the source LE of \a lac on the rendezvous PTE \a ptn. */
+void uct_cxi_iface_rdzv_le_init(struct c_target_cmd *le, uint16_t ptn,
+                                uint8_t lac);
+
 void uct_cxi_iface_tag_handle_rdzv_link(uct_cxi_iface_t *iface,
                                         const union c_event *event);
 
