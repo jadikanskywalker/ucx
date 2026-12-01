@@ -371,6 +371,60 @@ UCS_TEST_P(test_cxi_tag_rndv, cancel_unmatched) {
  * -------------------------------------------------------------------------
  */
 
+/* A send from a LAC whose source LE has not linked waits (NO_RESOURCE), and
+ * one from a LAC whose LE failed to link fails. LAC 0 stands in. */
+UCS_TEST_P(test_cxi_tag_rndv, lac_without_source_le) {
+    static const uct_tag_t TAG  = 0xAD11223344556677ULL;
+    static const size_t PAY_LEN = 512;
+
+    std::vector<uint8_t> rx_buf(PAY_LEN, 0);
+    std::vector<uint8_t> tx_buf(PAY_LEN, 0x3D);
+    uct_mem_h rx_memh, tx_memh;
+    uct_cxi_tag_recv_ctx rctx;
+    uct_cxi_rndv_send_ctx sctx;
+
+    /* The peer is up and the header announced after this one. */
+    do_rndv_zcopy(PAY_LEN, PAY_LEN, TAG, rctx, sctx, rx_buf, tx_buf, rx_memh,
+                  tx_memh);
+    dereg(receiver(), rx_memh);
+    dereg(sender(), tx_memh);
+
+    uct_cxi_iface_t *siface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+    uct_ep_h ep             = sender().ep(0);
+    ASSERT_TRUE(siface->rdzv.lac_ready & UCS_BIT(0));
+
+    tx_memh = reg(sender(), tx_buf.data(), PAY_LEN);
+    init_rndv_send_ctx(sctx);
+
+    uct_iov_t siov;
+    siov.buffer = tx_buf.data();
+    siov.length = PAY_LEN;
+    siov.memh   = tx_memh;
+    siov.stride = 0;
+    siov.count  = 1;
+
+    std::vector<uint8_t> hdr = pack_rndv_hdr(0x1111111111111111ULL, TAG, 1);
+    const uint32_t free_ids  = siface->rdzv.free_count[0];
+
+    siface->rdzv.lac_ready &= ~UCS_BIT(0);
+    ucs_status_ptr_t sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(),
+                                                &siov, 1, 0, &sctx.super);
+    ASSERT_TRUE(UCS_PTR_IS_ERR(sp));
+    EXPECT_EQ(UCS_ERR_NO_RESOURCE, UCS_PTR_STATUS(sp));
+
+    siface->rdzv.lac_failed |= UCS_BIT(0);
+    sp = uct_ep_tag_rndv_zcopy(ep, TAG, hdr.data(), hdr.size(), &siov, 1, 0,
+                               &sctx.super);
+    ASSERT_TRUE(UCS_PTR_IS_ERR(sp));
+    EXPECT_EQ(UCS_ERR_IO_ERROR, UCS_PTR_STATUS(sp));
+    EXPECT_EQ(free_ids, siface->rdzv.free_count[0]) << "a refusal took an id";
+
+    siface->rdzv.lac_failed &= ~UCS_BIT(0);
+    siface->rdzv.lac_ready  |= UCS_BIT(0);
+    dereg(sender(), tx_memh);
+    flush_ep(sender(), ep);
+}
+
 /* A huge-page buffer is on another LAC. Its rendezvous takes an id of that
  * LAC's block, and the source LE the md posted with the registration (a send
  * before that has linked is turned away); the receiver's Get then finds its

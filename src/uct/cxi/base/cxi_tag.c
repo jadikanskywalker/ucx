@@ -697,8 +697,9 @@ void uct_cxi_iface_tag_handle_rdzv_link(uct_cxi_iface_t *iface,
     ucs_assert(lac < UCT_CXI_MAX_LACS);
     if (ucs_unlikely(cxi_event_rc(event) != C_RC_OK)) {
         ucs_error("cxi rdzv source LE of lac %u failed to link: rc=%d; "
-                  "rendezvous sends from it will not start",
+                  "rendezvous sends from it will fail",
                   (unsigned)lac, cxi_event_rc(event));
+        iface->rdzv.lac_failed |= UCS_BIT(lac);
         return;
     }
 
@@ -2870,6 +2871,9 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
      * peers' Gets land. */
     lac = memh->cxi_md->lac;
     if (ucs_unlikely(!(iface->rdzv.lac_ready & UCS_BIT(lac)))) {
+        if (iface->rdzv.lac_failed & UCS_BIT(lac)) {
+            return UCS_STATUS_PTR(UCS_ERR_IO_ERROR);
+        }
         /* The md posted this LAC's LE with the registration; it has not
          * linked yet */
         return UCS_STATUS_PTR(uct_cxi_ep_no_resource(ep));

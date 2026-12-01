@@ -585,10 +585,12 @@ struct uct_cxi_iface {
         uint32_t               free_count[UCT_CXI_MAX_LACS];
         /* Most ids a LAC has */
         uint32_t               max_outstanding;
-        /* LACs whose source LE has been posted (under md->lac_lock), and has
-         * linked (set by progress, which sends from the LAC wait for) */
+        /* LACs whose source LE has been posted (under md->lac_lock), has
+         * linked, or failed to (the last two set by progress; sends from a
+         * LAC wait for the first and fail on the second) */
         uint8_t                lac_posted;
         uint8_t                lac_ready;
+        uint8_t                lac_failed;
 
         /* addr_table[id]: IOVA of the buffer rendezvous id exposes, for a
          * peer's RMA Get (the hardware gives a target no source address for an
