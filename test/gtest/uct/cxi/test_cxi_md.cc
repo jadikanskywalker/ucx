@@ -27,6 +27,7 @@ extern "C" {
 }
 
 #include <uct/api/uct.h>
+#include <uct/cxi/base/cxi_iface.h>
 #include <uct/cxi/base/cxi_md.h>
 #include <common/test.h>
 #include <common/mem_buffer.h>
@@ -444,6 +445,32 @@ UCS_TEST_P(test_cxi_md, rkey_roundtrip) {
     EXPECT_EQ(packed->lac, unpacked->lac);
 
     EXPECT_UCS_OK(uct_rkey_release(GetParam().component, &bundle));
+
+    uct_md_mem_dereg_params_t dereg_params;
+    dereg_params.field_mask = UCT_MD_MEM_DEREG_FIELD_MEMH;
+    dereg_params.memh       = memh;
+    EXPECT_UCS_OK(uct_md_mem_dereg_v2(md(), &dereg_params));
+}
+
+/* An rkey names the LAC of its target PTE, and none beyond the last exists. */
+UCS_TEST_P(test_cxi_md, rkey_unpack_refuses_a_lac_out_of_range) {
+    static const size_t size = UCS_KBYTE;
+    std::vector<uint8_t> buf(size);
+    uct_mem_h memh;
+
+    ASSERT_UCS_OK(reg_mem(UCT_MD_MEM_ACCESS_RMA, buf.data(), size, &memh));
+
+    std::string rkey_buf(md_attr().rkey_packed_size, '\0');
+    uct_md_mkey_pack_params_t pack_params;
+    pack_params.field_mask = 0;
+    ASSERT_UCS_OK(uct_md_mkey_pack_v2(md(), memh, buf.data(), size,
+                                      &pack_params, &rkey_buf[0]));
+    reinterpret_cast<uct_cxi_rkey_t*>(&rkey_buf[0])->lac = UCT_CXI_MAX_LACS;
+
+    uct_rkey_bundle_t bundle;
+    scoped_log_handler slh(hide_errors_logger);
+    EXPECT_EQ(UCS_ERR_INVALID_PARAM,
+              uct_rkey_unpack(GetParam().component, &rkey_buf[0], &bundle));
 
     uct_md_mem_dereg_params_t dereg_params;
     dereg_params.field_mask = UCT_MD_MEM_DEREG_FIELD_MEMH;

@@ -692,8 +692,15 @@ static ucs_status_t uct_cxi_rkey_unpack(uct_component_h component,
                                         uct_rkey_t *rkey_p, void **handle_p)
 {
     const uct_cxi_rkey_t *src = rkey_buffer;
-    uct_cxi_rkey_t *rkey      = ucs_malloc(sizeof(*rkey), "uct_cxi_rkey");
+    uct_cxi_rkey_t *rkey;
 
+    /* It picks the ep's DFA for the target PTE */
+    if (src->lac >= UCT_CXI_MAX_LACS) {
+        ucs_error("cxi rkey lac %u is out of range", (unsigned)src->lac);
+        return UCS_ERR_INVALID_PARAM;
+    }
+
+    rkey = ucs_malloc(sizeof(*rkey), "uct_cxi_rkey");
     if (rkey == NULL) {
         return UCS_ERR_NO_MEMORY;
     }
