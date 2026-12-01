@@ -80,17 +80,18 @@ typedef enum {
 
 
 /*
- * LACs per iface: 1, since only non-dmabuf GPU and huge-page host
- * registrations land on another and uct_cxi_md_mem_reg() rejects them.
+ * LACs per iface. The NIC hands out LACs 0, 1, ... in order, a new one for
+ * each kind of registration on the domain (huge-page host, non-dmabuf and
+ * large dmabuf GPU memory). LAC 0 is opened with the iface.
  *
- * PTE pid_offsets:
+ * PTE pid_offsets, address arithmetic both peers must agree on:
  *   0 .. UCT_CXI_MAX_LACS-1   RMA/AMO, one per LAC
  *   UCT_CXI_MAX_LACS          tag matching
  *   UCT_CXI_MAX_LACS + 1      active messages
  *   UCT_CXI_MAX_LACS + 2      flow-control control channel
  * The rendezvous source PTE uses the fixed md->cxi_dev->info.rdzv_get_idx.
  */
-#define UCT_CXI_MAX_LACS 1
+#define UCT_CXI_MAX_LACS 8
 #define UCT_CXI_PTE_TAG  UCT_CXI_MAX_LACS
 #define UCT_CXI_PTE_AM   (UCT_CXI_MAX_LACS + 1)
 #define UCT_CXI_PTE_CTRL (UCT_CXI_MAX_LACS + 2)

@@ -7,7 +7,7 @@
  * All use restricted mode: the NIC routes a command to the target's RMA PTE
  * of the target buffer's LAC (ep->dfa_rma[rkey->lac]). A restricted packet
  * carries no LAC, so the PTE is the only signal of which LAC's address
- * context resolves remote_offset. UCT_CXI_MAX_LACS is 1 for now.
+ * context resolves remote_offset.
  *
  * Completions: ACK for puts, REPLY for gets. An IDC put_short has no
  * user_ptr in its header, so a c_cstate_cmd carrying it precedes the IDC put.

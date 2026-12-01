@@ -1010,7 +1010,6 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
     uint32_t slot_window                         = 0;
     uint32_t unit_window[UCT_CXI_FC_NUM_CLASSES] = {};
     unsigned active_senders;
-    uint8_t lac;
 
     UCT_CHECK_PARAM(params->field_mask & UCT_IFACE_PARAM_FIELD_OPEN_MODE,
                     "UCT_IFACE_PARAM_FIELD_OPEN_MODE is not defined");
@@ -1162,12 +1161,11 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
     self->match_id = CXI_MATCH_ID(cxi_md->pid_bits, self->domain->pid,
                                   cxi_md->device.nid);
 
-    /* Open all RMA PTEs up front (see the file comment). */
-    for (lac = 0; lac < UCT_CXI_MAX_LACS; lac++) {
-        status = uct_cxi_iface_open_rma_pte(self, lni, lac);
-        if (status != UCS_OK) {
-            goto err_rma_ptes;
-        }
+    /* LAC 0 only: a PTE on another LAC fails until a registration lands
+     * there (see the file comment). */
+    status = uct_cxi_iface_open_rma_pte(self, lni, 0);
+    if (status != UCS_OK) {
+        goto err_rma_ptes;
     }
 
     /*

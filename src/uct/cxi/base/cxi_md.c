@@ -11,6 +11,7 @@
 #endif
 
 #include "cxi_md.h"
+#include "cxi_iface.h"
 
 #include <ucs/debug/log.h>
 #include <ucs/sys/compiler.h>
@@ -466,7 +467,8 @@ void uct_cxi_do_unmap(uct_cxi_mem_handle_t *mh)
 }
 
 /*
- * Reject a registration on any LAC but 0 (UCT_CXI_MAX_LACS), unmapping \a mh.
+ * Reject a registration on any LAC but 0, the only one ifaces open, unmapping
+ * \a mh.
  */
 static ucs_status_t uct_cxi_check_lac(uct_cxi_mem_handle_t *mh)
 {
@@ -774,7 +776,7 @@ static ucs_status_t uct_cxi_ats_init(uct_cxi_md_t *md)
     ucs_debug("cxi ATS scalable map iova 0x%" PRIx64 " lac %u",
               (uint64_t)md->ats_md->iova, (unsigned)md->ats_md->lac);
 
-    /* Only lac 0 is supported (see UCT_CXI_MAX_LACS in cxi_iface.h). ATS's
+    /* Only lac 0 is supported for now. ATS's
      * lac is a single value fixed for the md's whole lifetime, so this is
      * checked once here rather than per mem_reg call. */
     if (md->ats_md->lac != 0) {
@@ -953,6 +955,18 @@ uct_cxi_md_open(uct_component_h component, const char *md_name,
         ucs_error("cxi service %d on device %s is not enabled", svc_id,
                   md_name);
         status = UCS_ERR_NO_DEVICE;
+        goto err_close_dev;
+    }
+
+    /* The PTE pid_offsets (cxi_iface.h) must fit in the domain and clear the
+     * device's rendezvous Get index. */
+    if ((md->cxi_dev->info.pid_granule <= UCT_CXI_PTE_CTRL) ||
+        (md->cxi_dev->info.rdzv_get_idx <= UCT_CXI_PTE_CTRL)) {
+        ucs_error("cxi device %s pid_granule %u rdzv_get_idx %u: pid_offsets "
+                  "0..%u are needed",
+                  md_name, md->cxi_dev->info.pid_granule,
+                  md->cxi_dev->info.rdzv_get_idx, (unsigned)UCT_CXI_PTE_CTRL);
+        status = UCS_ERR_UNSUPPORTED;
         goto err_close_dev;
     }
 
