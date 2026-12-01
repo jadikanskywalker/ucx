@@ -31,6 +31,8 @@
 #include <uct/cxi/base/cxi_iface.h>
 #include <uct/cxi/base/cxi_md.h>
 
+#include <sys/mman.h>
+
 
 /* -------------------------------------------------------------------------
  * Fixture
@@ -889,6 +891,77 @@ UCS_TEST_P(test_cxi_rma, tx_inflight_cap_holds_back_sends) {
     flush_ep(sender(), ep);
     uct_rkey_release(GetParam()->component, &rkey_bundle);
     dereg(receiver(), dst_memh);
+}
+
+/**
+ * A huge-page registration is handed another LAC. Once the registration is
+ * back the iface has a PTE for that LAC, and a put and a get through the rkey
+ * reach the memory by way of it.
+ */
+UCS_TEST_P(test_cxi_rma, put_get_on_huge_page_lac) {
+    static const size_t HUGE = 2 * UCS_MBYTE;
+    static const size_t SIZE = 64;
+
+    void *huge = mmap(NULL, HUGE, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
+    if (huge == MAP_FAILED) {
+        UCS_TEST_SKIP_R("no huge pages");
+    }
+    memset(huge, 0, HUGE);
+
+    cxi_connect(sender(), 0, receiver());
+    uct_ep_h ep = sender().ep(0);
+
+    uct_mem_h dst_memh = reg(receiver(), huge, HUGE);
+    ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
+
+    const unsigned lac =
+            reinterpret_cast<uct_cxi_mem_handle_t*>(dst_memh)->cxi_md->lac;
+    uct_cxi_md_t *md        = ucs_derived_of(receiver().md(), uct_cxi_md_t);
+    uct_cxi_iface_t *riface = ucs_derived_of(receiver().iface(),
+                                             uct_cxi_iface_t);
+    if (lac == 0) {
+        dereg(receiver(), dst_memh);
+        munmap(huge, HUGE);
+        UCS_TEST_SKIP_R("huge-page registration stayed on LAC 0");
+    }
+
+    UCS_TEST_MESSAGE << "huge-page registration on lac " << lac;
+    EXPECT_GE(md->max_lac, lac);
+    EXPECT_NE(static_cast<struct cxil_pte*>(nullptr), riface->rma.pte[lac]);
+
+    std::vector<uint8_t> src(SIZE, 0x6D);
+    std::vector<uint8_t> back(SIZE, 0x00);
+    uct_mem_h src_memh = reg(sender(), src.data(), SIZE);
+
+    std::string rkey_buf = pack_rkey(receiver(), dst_memh, huge, HUGE);
+    uct_rkey_bundle_t rkey_bundle;
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
+
+    uct_iov_t iov;
+    iov.buffer = src.data();
+    iov.length = SIZE;
+    iov.memh   = src_memh;
+    iov.stride = 0;
+    iov.count  = 1;
+
+    uint64_t remote     = (uint64_t)(uintptr_t)huge + 4096;
+    ucs_status_t status = uct_ep_put_zcopy(ep, &iov, 1, remote,
+                                           rkey_bundle.rkey, NULL);
+    ASSERT_EQ(UCS_INPROGRESS, (int)status);
+    flush_ep(sender(), ep);
+    EXPECT_EQ(0, memcmp(src.data(), (char*)huge + 4096, SIZE))
+            << "PUT through the LAC " << lac << " PTE missed the memory";
+
+    ASSERT_UCS_OK(uct_ep_get_short(ep, back.data(), (unsigned)SIZE, remote,
+                                   rkey_bundle.rkey));
+    EXPECT_EQ(src, back) << "GET through the LAC " << lac << " PTE";
+
+    uct_rkey_release(GetParam()->component, &rkey_bundle);
+    dereg(sender(), src_memh);
+    dereg(receiver(), dst_memh);
+    munmap(huge, HUGE);
 }
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_rma, cxi)

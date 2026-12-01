@@ -21,6 +21,7 @@ noinst_HEADERS = \
     base/cxi_ep.h \
     base/cxi_eq.h \
     base/cxi_iface.h \
+    base/cxi_lac.h \
     base/cxi_md.h \
     base/cxi_rma.h \
     base/cxi_tag.h
@@ -34,6 +35,7 @@ libuct_cxi_la_SOURCES = \
     base/cxi_eq.c \
     base/cxi_iface.c \
     base/cxi_iface_ct.c \
+    base/cxi_lac.c \
     base/cxi_md.c \
     base/cxi_rma.c \
     base/cxi_tag.c

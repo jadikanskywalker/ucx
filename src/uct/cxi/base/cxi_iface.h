@@ -448,7 +448,12 @@ struct uct_cxi_iface {
     unsigned eq_flap_limit;
     ucs_time_t eq_flap_window;
 
-    /* RMA/AMO portals (restricted, pid_offset = LAC index) */
+    /* Link in md->ifaces, under md->lac_lock; set while the iface is on it */
+    ucs_list_link_t md_list;
+
+    /* RMA/AMO portals (restricted, pid_offset = LAC index). LAC 0 is the
+     * iface's own, on rx_eq; the md opens the others (cxi_lac.c) on its admin
+     * queues. */
     struct {
         struct cxil_pte     *pte[UCT_CXI_MAX_LACS];
         struct cxil_pte_map *pte_map[UCT_CXI_MAX_LACS];
@@ -652,6 +657,13 @@ uct_cxi_iface_tgt_post_wait(uct_cxi_iface_t *iface, const void *cmd, int ret);
 
 /** Pool ops for objects only software reads: the NIC never DMAs into them. */
 extern ucs_mpool_ops_t uct_cxi_host_mpool_ops;
+
+/** Fill \a le as the catch-all LE of RMA PTE \a ptn, resolving through \a lac. */
+void uct_cxi_iface_rma_le_init(struct c_target_cmd *le, uint16_t ptn,
+                               uint8_t lac);
+
+/** Unmap and destroy the RMA PTE of \a lac; a no-op if it is not opened. */
+void uct_cxi_iface_close_rma_pte(uct_cxi_iface_t *iface, uint8_t lac);
 
 /** Enable \a pte and wait for its STATE_CHANGE on \a eq; fails on a timeout. */
 ucs_status_t uct_cxi_iface_pte_enable(uct_cxi_iface_t *iface,

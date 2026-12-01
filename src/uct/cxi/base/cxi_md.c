@@ -12,6 +12,7 @@
 
 #include "cxi_md.h"
 #include "cxi_iface.h"
+#include "cxi_lac.h"
 
 #include <ucs/debug/log.h>
 #include <ucs/sys/compiler.h>
@@ -405,6 +406,7 @@ static void uct_cxi_md_close(uct_md_h mdh)
         ucs_rcache_destroy(md->rcache);
     }
 
+    uct_cxi_md_lac_cleanup(md);
     uct_cxi_ct_pool_cleanup(&md->ct_pool);
 
     ret = cxil_destroy_lni(md->cxi_lni);
@@ -467,20 +469,18 @@ void uct_cxi_do_unmap(uct_cxi_mem_handle_t *mh)
 }
 
 /*
- * Reject a registration on any LAC but 0, the only one ifaces open, unmapping
- * \a mh.
+ * Open the PTEs of \a mh's LAC on every iface if it is a new one. Unmaps \a mh
+ * on failure.
  */
-static ucs_status_t uct_cxi_check_lac(uct_cxi_mem_handle_t *mh)
+static ucs_status_t
+uct_cxi_check_lac(uct_cxi_md_t *md, uct_cxi_mem_handle_t *mh)
 {
-    if (mh->cxi_md->lac != 0) {
-        ucs_error("cxi registration landed on lac %u; only lac 0 is "
-                  "supported (non-dmabuf GPU registration and huge-page "
-                  "host registration are not)",
-                  (unsigned)mh->cxi_md->lac);
+    ucs_status_t status = uct_cxi_md_lac_ready(md, mh->cxi_md->lac);
+
+    if (status != UCS_OK) {
         uct_cxi_do_unmap(mh);
-        return UCS_ERR_UNSUPPORTED;
     }
-    return UCS_OK;
+    return status;
 }
 
 /* Memory type and dmabuf of a registration; host memory without a dmabuf if
@@ -530,7 +530,7 @@ uct_cxi_md_mem_reg(uct_md_h mdh, void *address, size_t length,
         goto err_free;
     }
 
-    status = uct_cxi_check_lac(mh);
+    status = uct_cxi_check_lac(md, mh);
     if (status != UCS_OK) {
         goto err_free;
     }
@@ -595,7 +595,7 @@ static ucs_status_t uct_cxi_rcache_mem_reg_cb(void *context,
         return status;
     }
 
-    return uct_cxi_check_lac(&region->memh);
+    return uct_cxi_check_lac(md, &region->memh);
 }
 
 /* rcache eviction: release the mapping before the rcache frees the region. */
@@ -762,6 +762,7 @@ static int uct_cxi_ats_check(struct cxil_lni *lni)
  */
 static ucs_status_t uct_cxi_ats_init(uct_cxi_md_t *md)
 {
+    ucs_status_t status;
     int ret;
 
     ret = cxil_map(md->cxi_lni, 0, 0xfffffffffffff000,
@@ -776,16 +777,13 @@ static ucs_status_t uct_cxi_ats_init(uct_cxi_md_t *md)
     ucs_debug("cxi ATS scalable map iova 0x%" PRIx64 " lac %u",
               (uint64_t)md->ats_md->iova, (unsigned)md->ats_md->lac);
 
-    /* Only lac 0 is supported for now. ATS's
-     * lac is a single value fixed for the md's whole lifetime, so this is
-     * checked once here rather than per mem_reg call. */
-    if (md->ats_md->lac != 0) {
-        ucs_error("cxi ATS scalable map landed on lac %u; only lac 0 is "
-                  "supported",
-                  (unsigned)md->ats_md->lac);
+    /* ATS's lac is a single value fixed for the md's whole lifetime, so it is
+     * taken once here rather than per mem_reg call. */
+    status = uct_cxi_md_lac_ready(md, md->ats_md->lac);
+    if (status != UCS_OK) {
         cxil_unmap(md->ats_md);
         md->ats_md = NULL;
-        return UCS_ERR_UNSUPPORTED;
+        return status;
     }
 
     return UCS_OK;
@@ -991,6 +989,7 @@ uct_cxi_md_open(uct_component_h component, const char *md_name,
     md->pid_bits        = (uint8_t)md->cxi_dev->info.pid_bits;
     md->dmabuf_enabled  = (cfg->enable_dmabuf != UCS_NO);
     uct_cxi_ct_pool_init(&md->ct_pool, md->cxi_lni, cfg->ct_pool_max);
+    uct_cxi_md_lac_init(md);
 
     /* ATS replaces per-buffer pinning and takes priority over the rcache. Set
      * up before uct_md_vfs_init, destroyed before the LNI. */
@@ -1063,6 +1062,7 @@ uct_cxi_md_open(uct_component_h component, const char *md_name,
     return UCS_OK;
 
 err_destroy_lni:
+    uct_cxi_md_lac_cleanup(md);
     uct_cxi_ct_pool_cleanup(&md->ct_pool);
     ret = cxil_destroy_lni(md->cxi_lni);
     if (ret != 0) {

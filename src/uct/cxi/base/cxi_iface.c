@@ -17,6 +17,7 @@
 #include "cxi_amo.h"
 #include "cxi_ep.h"
 #include "cxi_iface.h"
+#include "cxi_lac.h"
 #include "cxi_md.h"
 #include "cxi_rma.h"
 #include "cxi_tag.h"
@@ -304,6 +305,26 @@ ucs_mpool_ops_t uct_cxi_host_mpool_ops = {
     .obj_str       = NULL
 };
 
+/* The catch-all LE of the RMA PTE \a ptn: it resolves addresses through \a lac.
+ * No link event: the iface's own PTEs need none, and a PTE managed from the md
+ * asks for one. */
+void uct_cxi_iface_rma_le_init(struct c_target_cmd *le, uint16_t ptn,
+                               uint8_t lac)
+{
+    memset(le, 0, sizeof(*le));
+    le->command.opcode        = C_CMD_TGT_APPEND;
+    le->ptl_list              = C_PTL_LIST_PRIORITY;
+    le->ptlte_index           = ptn;
+    le->op_put                = 1;
+    le->op_get                = 1;
+    le->event_link_disable    = 1;
+    le->event_comm_disable    = 1;
+    le->event_success_disable = 1;
+    le->lac                   = lac;
+    le->length                = (1ULL << 56) - 1;
+    le->ignore_bits           = UINT64_MAX;
+}
+
 /* Allocate, map and enable the RMA PTE of \a lac and post its catch-all LE. */
 static ucs_status_t uct_cxi_iface_open_rma_pte(uct_cxi_iface_t *self,
                                                struct cxil_lni *lni,
@@ -312,7 +333,7 @@ static ucs_status_t uct_cxi_iface_open_rma_pte(uct_cxi_iface_t *self,
     /* No en_flowctrl: a successful LE raises no event, so a full queue cannot
      * turn the operation away. */
     struct cxi_pt_alloc_opts pt_opts = {};
-    struct c_target_cmd le           = {};
+    struct c_target_cmd le;
     ucs_status_t status;
     int ret;
 
@@ -335,17 +356,7 @@ static ucs_status_t uct_cxi_iface_open_rma_pte(uct_cxi_iface_t *self,
     }
 
     /* Post catch-all LE so the NIC can resolve IOVAs via this LAC. */
-    le.command.opcode        = C_CMD_TGT_APPEND;
-    le.ptl_list              = C_PTL_LIST_PRIORITY;
-    le.ptlte_index           = self->rma.pte[lac]->ptn;
-    le.op_put                = 1;
-    le.op_get                = 1;
-    le.event_link_disable    = 1;
-    le.event_comm_disable    = 1;
-    le.event_success_disable = 1;
-    le.lac                   = lac;
-    le.length                = (1ULL << 56) - 1;
-    le.ignore_bits           = UINT64_MAX;
+    uct_cxi_iface_rma_le_init(&le, self->rma.pte[lac]->ptn, lac);
 
     ret = cxi_cq_emit_target(self->tgt.cmdq, &le);
     if (ret != 0) {
@@ -367,27 +378,36 @@ err_destroy_pte:
     return UCS_ERR_IO_ERROR;
 }
 
+/* Unmap and destroy the RMA PTE of \a lac; a no-op if it is not opened. */
+void uct_cxi_iface_close_rma_pte(uct_cxi_iface_t *self, uint8_t lac)
+{
+    int ret;
+
+    if (self->rma.pte_map[lac] != NULL) {
+        ret = cxil_unmap_pte(self->rma.pte_map[lac]);
+        if (ret != 0) {
+            ucs_warn("cxi cxil_unmap_pte lac %u failed: %s", (unsigned)lac,
+                     strerror(-ret));
+        }
+        self->rma.pte_map[lac] = NULL;
+    }
+    if (self->rma.pte[lac] != NULL) {
+        ret = cxil_destroy_pte(self->rma.pte[lac]);
+        if (ret != 0) {
+            ucs_warn("cxi cxil_destroy_pte lac %u failed: %s", (unsigned)lac,
+                     strerror(-ret));
+        }
+        self->rma.pte[lac] = NULL;
+    }
+}
+
 /* Close the RMA PTEs, last opened first; those not opened are NULL. */
 static void uct_cxi_iface_close_rma_ptes(uct_cxi_iface_t *self)
 {
     uint8_t lac;
-    int ret;
 
     for (lac = UCT_CXI_MAX_LACS; lac-- > 0;) {
-        if (self->rma.pte_map[lac] != NULL) {
-            ret = cxil_unmap_pte(self->rma.pte_map[lac]);
-            if (ret != 0) {
-                ucs_warn("cxi cxil_unmap_pte lac %u failed: %s", (unsigned)lac,
-                         strerror(-ret));
-            }
-        }
-        if (self->rma.pte[lac] != NULL) {
-            ret = cxil_destroy_pte(self->rma.pte[lac]);
-            if (ret != 0) {
-                ucs_warn("cxi cxil_destroy_pte lac %u failed: %s",
-                         (unsigned)lac, strerror(-ret));
-            }
-        }
+        uct_cxi_iface_close_rma_pte(self, lac);
     }
 }
 
@@ -1324,13 +1344,22 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
     }
 #endif
 
+    /* Last: from here on registrations on a new LAC open its PTE on this
+     * iface too, which needs it whole. */
+    status = uct_cxi_md_iface_join(cxi_md, self);
+    if (status != UCS_OK) {
+        goto err_ctrl;
+    }
+
     ucs_info("cxi iface open %p nid 0x%x pid %u ptn %u pid_bits %u "
              "max_lacs %u",
              self, cxi_md->device.nid, self->domain->pid, self->rma.pte[0]->ptn,
              (unsigned)cxi_md->pid_bits, (unsigned)UCT_CXI_MAX_LACS);
     return UCS_OK;
 
+err_ctrl:
 #ifndef UCT_CXI_DISABLE_FC
+    uct_cxi_ctrl_close(self);
 err_fc:
     uct_cxi_fc_cleanup(self);
 #endif
@@ -1380,6 +1409,9 @@ static void uct_cxi_zombie_ep_release(uint64_t zombie)
 static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
 {
     int ret;
+
+    /* Before anything it opens goes: a registration may be adding PTEs. */
+    uct_cxi_md_iface_leave(uct_cxi_iface_md(self), self);
 
     uct_base_iface_progress_disable(&self->super.super,
                                     UCT_PROGRESS_SEND | UCT_PROGRESS_RECV);

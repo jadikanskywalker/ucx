@@ -12,7 +12,10 @@
 #include "cxi_device.h"
 
 #include <uct/base/uct_md.h>
+#include <ucs/datastruct/list.h>
 #include <ucs/memory/rcache.h>
+
+#include <pthread.h>
 
 #include <libcxi/libcxi.h>
 
@@ -58,6 +61,15 @@ typedef struct uct_cxi_md {
     int               dmabuf_enabled;
     /* Counting events of the device, claimed by its ifaces */
     uct_cxi_ct_pool_t ct_pool;
+
+    /* The ifaces open on this md, and the LACs they have PTEs for (cxi_lac.h).
+     * lac_lock guards the list, lac_admin and the writes to max_lac. */
+    pthread_mutex_t   lac_lock;
+    ucs_list_link_t   ifaces;
+    /* Highest LAC every iface has a PTE for. Read without the lock. */
+    volatile uint8_t  max_lac;
+    /* Queues for opening PTEs on other LACs; NULL until needed */
+    struct uct_cxi_lac_admin *lac_admin;
 } uct_cxi_md_t;
 
 
