@@ -201,7 +201,9 @@ ucs_status_t uct_cxi_ep_put_short(uct_ep_h tl_ep, const void *buffer,
         return uct_cxi_ep_no_resource(ep);
     }
 
-    uct_cxi_iface_tx_ring(iface);
+    if (++iface->tx.unrung >= uct_cxi_iface_ring_batch(iface)) {
+        uct_cxi_iface_tx_ring(iface);
+    }
     uct_cxi_ep_tx_commit(ep, iface);
 
     UCT_TL_EP_STAT_OP(&ep->super, PUT, SHORT, length);

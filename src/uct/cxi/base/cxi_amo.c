@@ -86,7 +86,7 @@ static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_amo_issue(
     }
 
     /* A fetching op has a caller waiting for its result: ring at once. */
-    if (fetching || (++iface->tx.unrung >= iface->tx.amo_ring_batch)) {
+    if (fetching || (++iface->tx.unrung >= uct_cxi_iface_ring_batch(iface))) {
         uct_cxi_iface_tx_ring(iface);
     }
     uct_cxi_ep_tx_commit(ep, iface);

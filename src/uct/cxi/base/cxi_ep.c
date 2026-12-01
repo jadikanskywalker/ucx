@@ -257,7 +257,8 @@ void uct_cxi_ep_pending_purge(uct_ep_h tl_ep, uct_pending_purge_callback_t cb,
 ucs_status_t
 uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
 {
-    uct_cxi_ep_t *ep = ucs_derived_of(tl_ep, uct_cxi_ep_t);
+    uct_cxi_ep_t *ep       = ucs_derived_of(tl_ep, uct_cxi_ep_t);
+    uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
     uct_cxi_flush_t *flush;
 
     /* Sends still waiting on the pending queue are not outstanding, but a flush
@@ -265,6 +266,11 @@ uct_cxi_ep_flush(uct_ep_h tl_ep, unsigned flags, uct_completion_t *comp)
      * the head of the queue, so nothing is ahead of it. */
     if (!ep->pending_running && !ucs_arbiter_group_is_empty(&ep->arb_group)) {
         return uct_cxi_ep_no_resource(ep);
+    }
+
+    /* Posts held back for a batch are not sent until rung. */
+    if (iface->tx.unrung != 0) {
+        uct_cxi_iface_tx_ring_doorbell(iface);
     }
 
     if (ep->outstanding == 0) {

@@ -182,6 +182,39 @@ protected:
         EXPECT_EQ((uint64_t)15, target);
         teardown_target(rk);
     }
+    /* Batching on: the first two posts are rung at once, those of a burst
+     * every 16th post or by progress */
+    void auto_batch()
+    {
+        static const unsigned N = 19;
+        uint64_t target         = 0;
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep = sender().ep(0);
+        uct_cxi_iface_t *iface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+        rkey_ctx rk = setup_target(&target, sizeof(target));
+
+        /* Start from an idle iface, so that the posts below are the only sends */
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+        while ((iface->tx.outstanding != 0) && (ucs_get_time() < deadline)) {
+            progress();
+        }
+        ASSERT_EQ(0u, iface->tx.outstanding);
+
+        for (unsigned i = 0; i < N; i++) {
+            ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1,
+                                               (uint64_t)(uintptr_t)&target,
+                                               rk.bundle.rkey));
+            unsigned expected = (i < 2) ? 0 : (i < 17) ? (i - 1) : (i - 17);
+            EXPECT_EQ(expected, iface->tx.unrung) << "after post " << i;
+        }
+
+        uct_iface_progress(sender().iface());
+        EXPECT_EQ(0u, iface->tx.unrung) << "progress rings the rest";
+
+        flush_ep(sender(), ep);
+        EXPECT_EQ((uint64_t)N, target);
+        teardown_target(rk);
+    }
 };
 
 
@@ -443,15 +476,44 @@ UCS_TEST_P(test_cxi_amo, atomic64_post_then_fetch) { post_then_fetch(); }
 
 
 /* -------------------------------------------------------------------------
- * Posts rung once per UCX_CXI_AMO_RING_BATCH
+ * Posts rung in batches (UCX_CXI_ENABLE_RING_BATCHING)
  * -------------------------------------------------------------------------
  */
+
+/* UCX_CXI_ENABLE_RING_BATCHING=no (the default): every post is rung at once */
+class test_cxi_amo_nobatch : public test_cxi_amo {
+protected:
+    void init() override
+    {
+        modify_config("CXI_ENABLE_RING_BATCHING", "no");
+        test_cxi_amo::init();
+    }
+};
+
+UCS_TEST_P(test_cxi_amo_nobatch, atomic64_rung_at_once) {
+    uint64_t target = 0;
+    cxi_connect(sender(), 0, receiver());
+    uct_ep_h ep = sender().ep(0);
+    uct_cxi_iface_t *iface = ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+    rkey_ctx rk = setup_target(&target, sizeof(target));
+
+    for (int i = 0; i < 20; i++) {
+        ASSERT_UCS_OK(uct_ep_atomic64_post(ep, UCT_ATOMIC_OP_ADD, 1,
+                                           (uint64_t)(uintptr_t)&target,
+                                           rk.bundle.rkey));
+        EXPECT_EQ(0u, iface->tx.unrung) << "post " << i;
+    }
+    flush_ep(sender(), ep);
+    EXPECT_EQ((uint64_t)20, target);
+    teardown_target(rk);
+}
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_nobatch, cxi)
 
 class test_cxi_amo_batch : public test_cxi_amo {
 protected:
     void init() override
     {
-        modify_config("CXI_AMO_RING_BATCH", "8");
+        modify_config("CXI_ENABLE_RING_BATCHING", "yes");
         test_cxi_amo::init();
     }
 };
@@ -459,6 +521,7 @@ protected:
 UCS_TEST_P(test_cxi_amo_batch, atomic64_post_flood) { post_flood(); }
 UCS_TEST_P(test_cxi_amo_batch, atomic64_post_iface_flush) { post_iface_flush(); }
 UCS_TEST_P(test_cxi_amo_batch, atomic64_post_then_fetch) { post_then_fetch(); }
+UCS_TEST_P(test_cxi_amo_batch, atomic64_auto_batch) { auto_batch(); }
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_amo_batch, cxi)
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_amo, cxi)

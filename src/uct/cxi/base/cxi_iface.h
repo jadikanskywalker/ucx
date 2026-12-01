@@ -135,8 +135,9 @@ typedef struct uct_cxi_iface_config {
     uct_cxi_llring_mode_t    llring_mode;
     /* Consumed events acknowledged to the NIC per batch */
     unsigned                 eq_ack_batch;
-    /* AMO posts emitted per ring of the TX command queue */
-    unsigned                 amo_ring_batch;
+    /* Batch the rings of atomic and put_short posts, see
+     * uct_cxi_iface_ring_batch() */
+    int                      ring_batching;
     /* AM receive buffers, or UCS_ULUNITS_AUTO */
     unsigned long            am_rx_num_bufs;
     /* Size of each AM receive buffer, or UCS_MEMUNITS_AUTO */
@@ -342,10 +343,10 @@ struct uct_cxi_iface {
         /* Commands are written to the low-latency region while fewer sends than
          * this are outstanding; see uct_cxi_iface_tx_ring() */
         unsigned            ll_limit;
-        /* AMO commands emitted but not rung yet, and how many to collect
-         * before ringing; progress rings the rest */
+        /* Atomic and put_short commands emitted but not rung yet, and whether
+         * to collect them (ring_batching); progress rings the rest */
         unsigned            unrung;
-        unsigned            amo_ring_batch;
+        int                 ring_batching;
         /* The last c_state emitted, which the NIC keeps; see
          * uct_cxi_iface_tx_cstate() */
         int                 cstate_valid;

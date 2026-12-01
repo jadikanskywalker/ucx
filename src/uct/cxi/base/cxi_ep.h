@@ -141,6 +141,37 @@ uct_cxi_ep_tx_commit(uct_cxi_ep_t *ep, uct_cxi_iface_t *iface)
     ep->no_resource = 0;
 }
 
+/* Ring the doorbell, for commands that were posted in a batch: the low-latency
+ * region holds one command or two, and the NIC would fetch the rest anyway. */
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_iface_tx_ring_doorbell(uct_cxi_iface_t *iface)
+{
+    iface->tx.unrung = 0;
+    cxi_cq_ring(iface->tx.cmdq);
+}
+
+/* Sends in flight from which posts of restricted shorts (atomics, put_short) are
+ * rung in batches, and the batch, when ENABLE_RING_BATCHING is set. */
+#define UCT_CXI_BURST_OUTSTANDING 2
+#define UCT_CXI_BURST_BATCH       16
+
+/*
+ * Posts to ring together: a lone post is rung at once, so it keeps its latency,
+ * and those of a burst, which show as sends in flight when nothing has
+ * progressed in between, share a doorbell.
+ */
+static UCS_F_ALWAYS_INLINE unsigned
+uct_cxi_iface_ring_batch(const uct_cxi_iface_t *iface)
+{
+    if (ucs_likely(!iface->tx.ring_batching)) {
+        return 1;
+    }
+
+    return (iface->tx.outstanding >= UCT_CXI_BURST_OUTSTANDING) ?
+                   UCT_CXI_BURST_BATCH :
+                   1;
+}
+
 /*
  * Hand the emitted TX commands to the NIC: through the low-latency write region
  * (cxi_cq_ll_ring) while fewer than tx.ll_limit sends are outstanding, else by

@@ -892,3 +892,138 @@ UCS_TEST_P(test_cxi_rma, tx_inflight_cap_holds_back_sends) {
 }
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_rma, cxi)
+
+
+/* -------------------------------------------------------------------------
+ * ep_put_short posts of a burst share a doorbell
+ * -------------------------------------------------------------------------
+ */
+
+class test_cxi_put_short : public test_cxi_rma_base {
+protected:
+    virtual const char *batching() const { return "yes"; }
+
+    void init() override
+    {
+        modify_config("CXI_ENABLE_RING_BATCHING", batching());
+        test_cxi_rma_base::init();
+    }
+
+    uct_cxi_iface_t *cxi_iface()
+    {
+        return ucs_derived_of(sender().iface(), uct_cxi_iface_t);
+    }
+
+    /* Wait for the iface to have no send in flight */
+    void wait_idle()
+    {
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+
+        while ((cxi_iface()->tx.outstanding != 0) &&
+               (ucs_get_time() < deadline)) {
+            progress();
+        }
+        ASSERT_EQ(0u, cxi_iface()->tx.outstanding);
+    }
+
+    /* \a n puts of 8 bytes to distinct words of the target, through the
+     * pending queue when the TX window is full; the data must all arrive */
+    void burst(unsigned n)
+    {
+        std::vector<uint64_t> dst(n, 0);
+
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep      = sender().ep(0);
+        uct_mem_h memh   = reg(receiver(), dst.data(), n * sizeof(uint64_t));
+        std::string rkey = pack_rkey(receiver(), memh, dst.data(),
+                                     n * sizeof(uint64_t));
+        uct_rkey_bundle_t bundle;
+        ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey.data(),
+                                      &bundle));
+
+        for (unsigned i = 0; i < n; i++) {
+            uint64_t v = i + 1;
+            ucs_status_t st;
+            do {
+                st = uct_ep_put_short(ep, &v, sizeof(v),
+                                      (uint64_t)(uintptr_t)&dst[i],
+                                      bundle.rkey);
+                if (st == UCS_ERR_NO_RESOURCE) {
+                    progress();
+                }
+            } while (st == UCS_ERR_NO_RESOURCE);
+            ASSERT_UCS_OK(st);
+        }
+        flush_ep(sender(), ep);
+
+        for (unsigned i = 0; i < n; i++) {
+            ASSERT_EQ((uint64_t)(i + 1), dst[i]) << "word " << i;
+        }
+
+        uct_rkey_release(GetParam()->component, &bundle);
+        dereg(receiver(), memh);
+    }
+
+    /* \a n puts, checking after each one how many are still unrung, as
+     * \a expected_unrung(i) says; progress rings what is left */
+    template<typename F>
+    void rings(unsigned n, F expected_unrung)
+    {
+        std::vector<uint64_t> dst(n, 0);
+
+        cxi_connect(sender(), 0, receiver());
+        uct_ep_h ep      = sender().ep(0);
+        uct_mem_h memh   = reg(receiver(), dst.data(), n * sizeof(uint64_t));
+        std::string rkey = pack_rkey(receiver(), memh, dst.data(),
+                                     n * sizeof(uint64_t));
+        uct_rkey_bundle_t bundle;
+        ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey.data(),
+                                      &bundle));
+        wait_idle();
+
+        for (unsigned i = 0; i < n; i++) {
+            uint64_t v = i + 1;
+            ASSERT_UCS_OK(uct_ep_put_short(ep, &v, sizeof(v),
+                                           (uint64_t)(uintptr_t)&dst[i],
+                                           bundle.rkey));
+            EXPECT_EQ(expected_unrung(i), cxi_iface()->tx.unrung)
+                    << "after put " << i;
+        }
+
+        uct_iface_progress(sender().iface());
+        EXPECT_EQ(0u, cxi_iface()->tx.unrung) << "progress rings the rest";
+        flush_ep(sender(), ep);
+
+        for (unsigned i = 0; i < n; i++) {
+            EXPECT_EQ((uint64_t)(i + 1), dst[i]) << "word " << i;
+        }
+
+        uct_rkey_release(GetParam()->component, &bundle);
+        dereg(receiver(), memh);
+    }
+};
+
+/* Batching on: the first two puts are rung at once, those of a burst every
+ * 16th post or by progress */
+UCS_TEST_P(test_cxi_put_short, auto_batch) {
+    rings(20, [](unsigned i) -> unsigned {
+        return (i < 2) ? 0 : (i < 17) ? (i - 1) : (i - 17);
+    });
+}
+
+UCS_TEST_P(test_cxi_put_short, flood) { burst(4000); }
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_put_short, cxi)
+
+/* UCX_CXI_ENABLE_RING_BATCHING=no (the default): every put is rung at once */
+class test_cxi_put_short_nobatch : public test_cxi_put_short {
+    const char *batching() const override { return "no"; }
+};
+
+UCS_TEST_P(test_cxi_put_short_nobatch, rung_at_once) {
+    rings(11, [](unsigned i) -> unsigned { return 0; });
+}
+
+UCS_TEST_P(test_cxi_put_short_nobatch, flood) { burst(4000); }
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_put_short_nobatch, cxi)
