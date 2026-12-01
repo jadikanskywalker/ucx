@@ -964,6 +964,104 @@ UCS_TEST_P(test_cxi_rma, put_get_on_huge_page_lac) {
     munmap(huge, HUGE);
 }
 
+/**
+ * An iface that opens after a registration took a new LAC has the PTE for it
+ * from the start: a put through that LAC to the second iface of the md lands.
+ * (Each test entity has an md of its own, so the second iface is opened on the
+ * receiver's md directly.)
+ */
+UCS_TEST_P(test_cxi_rma, iface_joining_after_new_lac) {
+    static const size_t HUGE = 2 * UCS_MBYTE;
+    static const size_t SIZE = 64;
+
+    void *huge = mmap(NULL, HUGE, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
+    if (huge == MAP_FAILED) {
+        UCS_TEST_SKIP_R("no huge pages");
+    }
+    memset(huge, 0, HUGE);
+
+    uct_mem_h dst_memh = reg(receiver(), huge, HUGE);
+    ASSERT_NE(static_cast<uct_mem_h>(nullptr), dst_memh);
+
+    const unsigned lac =
+            reinterpret_cast<uct_cxi_mem_handle_t*>(dst_memh)->cxi_md->lac;
+    if (lac == 0) {
+        dereg(receiver(), dst_memh);
+        munmap(huge, HUGE);
+        UCS_TEST_SKIP_R("huge-page registration stayed on LAC 0");
+    }
+    UCS_TEST_MESSAGE << "huge-page registration on lac " << lac;
+
+    uct_iface_h iface2;
+    ASSERT_UCS_OK(uct_iface_open(receiver().md(), receiver().worker(),
+                                 &receiver().iface_params(), m_iface_config,
+                                 &iface2));
+    uct_cxi_iface_t *cxi2 = ucs_derived_of(iface2, uct_cxi_iface_t);
+    uct_cxi_iface_t *cxi1 = ucs_derived_of(receiver().iface(), uct_cxi_iface_t);
+    ASSERT_NE(static_cast<struct cxil_pte*>(nullptr), cxi2->rma.pte[lac])
+            << "the iface that joined has no PTE for the LAC";
+    EXPECT_NE(cxi1->rma.pte[lac]->ptn, cxi2->rma.pte[lac]->ptn);
+
+    uct_iface_attr_t attr;
+    ASSERT_UCS_OK(uct_iface_query(iface2, &attr));
+    std::vector<uint8_t> dev_addr(attr.device_addr_len);
+    std::vector<uint8_t> iface_addr(attr.iface_addr_len);
+    ASSERT_UCS_OK(uct_iface_get_device_address(
+            iface2, reinterpret_cast<uct_device_addr_t*>(dev_addr.data())));
+    ASSERT_UCS_OK(uct_iface_get_address(
+            iface2, reinterpret_cast<uct_iface_addr_t*>(iface_addr.data())));
+
+    uct_ep_params_t ep_params;
+    ep_params.field_mask = UCT_EP_PARAM_FIELD_IFACE |
+                           UCT_EP_PARAM_FIELD_DEV_ADDR |
+                           UCT_EP_PARAM_FIELD_IFACE_ADDR;
+    ep_params.iface      = sender().iface();
+    ep_params.dev_addr = reinterpret_cast<uct_device_addr_t*>(dev_addr.data());
+    ep_params.iface_addr = reinterpret_cast<uct_iface_addr_t*>(
+            iface_addr.data());
+    uct_ep_h ep;
+    ASSERT_UCS_OK(uct_ep_create(&ep_params, &ep));
+
+    std::vector<uint8_t> src(SIZE, 0x5B);
+    uct_mem_h src_memh   = reg(sender(), src.data(), SIZE);
+    std::string rkey_buf = pack_rkey(receiver(), dst_memh, huge, HUGE);
+    uct_rkey_bundle_t rkey_bundle;
+    ASSERT_UCS_OK(uct_rkey_unpack(GetParam()->component, rkey_buf.data(),
+                                  &rkey_bundle));
+
+    uct_iov_t iov;
+    iov.buffer = src.data();
+    iov.length = SIZE;
+    iov.memh   = src_memh;
+    iov.stride = 0;
+    iov.count  = 1;
+
+    ucs_status_t status = uct_ep_put_zcopy(ep, &iov, 1,
+                                           (uint64_t)(uintptr_t)huge + 4096,
+                                           rkey_bundle.rkey, NULL);
+    ASSERT_EQ(UCS_INPROGRESS, (int)status);
+
+    /* The put needs no help from the target; its handshake does. */
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(5.0);
+    do {
+        uct_iface_progress(sender().iface());
+        uct_iface_progress(iface2);
+        status = uct_ep_flush(ep, 0, NULL);
+    } while ((status == UCS_INPROGRESS) && (ucs_get_time() < deadline));
+    ASSERT_EQ(UCS_OK, status) << "ep_flush timed out after 5 s";
+
+    EXPECT_EQ(0, memcmp(src.data(), (char*)huge + 4096, SIZE))
+            << "PUT to the iface that joined after LAC " << lac << " missed";
+
+    uct_rkey_release(GetParam()->component, &rkey_bundle);
+    dereg(sender(), src_memh);
+    uct_ep_destroy(ep);
+    uct_iface_close(iface2);
+    dereg(receiver(), dst_memh);
+    munmap(huge, HUGE);
+}
+
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_rma, cxi)
 
 
