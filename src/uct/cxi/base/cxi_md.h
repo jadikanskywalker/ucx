@@ -63,11 +63,12 @@ typedef struct uct_cxi_md {
     uct_cxi_ct_pool_t ct_pool;
 
     /* The ifaces open on this md, and the LACs they have PTEs for (cxi_lac.h).
-     * lac_lock guards the list, lac_admin and the writes to max_lac. */
+     * lac_lock guards the list, lac_admin and the writes to lac_mask. */
     pthread_mutex_t   lac_lock;
     ucs_list_link_t   ifaces;
-    /* Highest LAC every iface has a PTE for. Read without the lock. */
-    volatile uint8_t  max_lac;
+    /* Bit n is set once every iface has a PTE for LAC n. LAC 0 is the iface's
+     * own, so its bit is always set. Read without the lock. */
+    volatile uint8_t  lac_mask;
     /* Queues for opening PTEs on other LACs; NULL until needed */
     struct uct_cxi_lac_admin *lac_admin;
 } uct_cxi_md_t;

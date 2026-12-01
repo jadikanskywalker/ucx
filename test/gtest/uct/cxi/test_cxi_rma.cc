@@ -927,7 +927,7 @@ UCS_TEST_P(test_cxi_rma, put_get_on_huge_page_lac) {
     }
 
     UCS_TEST_MESSAGE << "huge-page registration on lac " << lac;
-    EXPECT_GE(md->max_lac, lac);
+    EXPECT_TRUE(md->lac_mask & UCS_BIT(lac));
     EXPECT_NE(static_cast<struct cxil_pte*>(nullptr), riface->rma.pte[lac]);
 
     std::vector<uint8_t> src(SIZE, 0x6D);

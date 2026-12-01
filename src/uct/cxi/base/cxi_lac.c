@@ -30,9 +30,11 @@ typedef struct uct_cxi_lac_admin {
 
 void uct_cxi_md_lac_init(uct_cxi_md_t *md)
 {
+    UCS_STATIC_ASSERT(UCT_CXI_MAX_LACS <= 8 * sizeof(md->lac_mask));
+
     pthread_mutex_init(&md->lac_lock, NULL);
     ucs_list_head_init(&md->ifaces);
-    md->max_lac   = 0;
+    md->lac_mask  = UCS_BIT(0);
     md->lac_admin = NULL;
 }
 
@@ -299,12 +301,12 @@ ucs_status_t uct_cxi_md_lac_open(uct_cxi_md_t *md, uint8_t lac)
     pthread_mutex_lock(&md->lac_lock);
     /* Another thread may have got here first. Opening is repeatable, so a
      * failure leaves nothing to undo: the next registration tries again. */
-    while ((status == UCS_OK) && (md->max_lac < lac)) {
-        status = uct_cxi_lac_open_ifaces(md, md->max_lac + 1);
+    if (!(md->lac_mask & UCS_BIT(lac))) {
+        status = uct_cxi_lac_open_ifaces(md, lac);
         if (status == UCS_OK) {
-            /* The PTEs before the new bound: readers that see it rely on them */
+            /* The PTEs before the bit: readers that see it rely on them */
             ucs_memory_cpu_store_fence();
-            md->max_lac++;
+            md->lac_mask |= UCS_BIT(lac);
         }
     }
     pthread_mutex_unlock(&md->lac_lock);
@@ -318,8 +320,10 @@ ucs_status_t uct_cxi_md_iface_join(uct_cxi_md_t *md, uct_cxi_iface_t *iface)
     uint8_t lac;
 
     pthread_mutex_lock(&md->lac_lock);
-    for (lac = 1; (lac <= md->max_lac) && (status == UCS_OK); lac++) {
-        status = uct_cxi_lac_open_iface(md, iface, lac);
+    for (lac = 1; (lac < UCT_CXI_MAX_LACS) && (status == UCS_OK); lac++) {
+        if (md->lac_mask & UCS_BIT(lac)) {
+            status = uct_cxi_lac_open_iface(md, iface, lac);
+        }
     }
     if (status == UCS_OK) {
         ucs_list_add_tail(&md->ifaces, &iface->md_list);

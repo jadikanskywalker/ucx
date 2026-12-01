@@ -80,9 +80,10 @@ typedef enum {
 
 
 /*
- * LACs per iface. The NIC hands out LACs 0, 1, ... in order, a new one for
- * each kind of registration on the domain (huge-page host, non-dmabuf and
- * large dmabuf GPU memory). LAC 0 is opened with the iface.
+ * LACs per iface. The NIC hands out up to eight, a new one for each kind of
+ * registration on the domain (huge-page host, non-dmabuf and large dmabuf GPU
+ * memory), and the code does not assume they come in order. LAC 0 is opened
+ * with the iface.
  *
  * PTE pid_offsets, address arithmetic both peers must agree on:
  *   0 .. UCT_CXI_MAX_LACS-1   RMA/AMO, one per LAC

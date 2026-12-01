@@ -17,6 +17,7 @@
 #ifndef UCT_CXI_LAC_H
 #define UCT_CXI_LAC_H
 
+#include "cxi_iface.h"
 #include "cxi_md.h"
 
 #include <ucs/arch/cpu.h>
@@ -31,12 +32,14 @@ ucs_status_t uct_cxi_md_lac_open(uct_cxi_md_t *md, uint8_t lac);
 
 /**
  * Make \a lac usable for registrations: every iface of \a md has a PTE for it
- * on return. LACs come in order, so this opens the ones in between too.
+ * on return. Only \a lac is set up: the NIC may skip LACs, and a PTE on one no
+ * registration landed on fails.
  */
 static UCS_F_ALWAYS_INLINE ucs_status_t uct_cxi_md_lac_ready(uct_cxi_md_t *md,
                                                              uint8_t lac)
 {
-    if (ucs_likely(lac <= md->max_lac)) {
+    if (ucs_likely((lac < UCT_CXI_MAX_LACS) &&
+                   (md->lac_mask & UCS_BIT(lac)))) {
         ucs_memory_cpu_load_fence();
         return UCS_OK;
     }
