@@ -149,6 +149,12 @@ typedef struct uct_cxi_tag_ctx_priv {
 #define UCT_CXI_RDZV_IDS_TOTAL \
     (UCT_CXI_RDZV_IDS_LAC0 + (UCT_CXI_MAX_LACS - 1) * UCT_CXI_RDZV_IDS_PER_LAC)
 
+/* What a rendezvous op waits for: the Put's ACK, and the peer's Get (or the
+ * cancel) */
+#define UCT_CXI_RDZV_WAIT_ACK UCS_BIT(0)
+#define UCT_CXI_RDZV_WAIT_GET UCS_BIT(1)
+
+
 /*
  * An outstanding uct_ep_tag_rndv_zcopy() exposure; UCP's handle is
  * &iface->rdzv.ops[id].
@@ -170,6 +176,8 @@ typedef struct uct_cxi_tag_ctx_priv {
  * On success that ACK completes nothing (the peer's Get does); on failure no
  * Get will come, so uct_cxi_rdzv_put_ack_comp frees the id and fires `comp`
  * with the error.
+ * The ACK and the Get arrive on different EQs, in either order, and the id is
+ * free only after both: a late ACK still reads this op.
  */
 typedef struct uct_cxi_rdzv_op {
     /* op.ep is the owning ep; op.handler is uct_cxi_rdzv_put_ack_comp */
@@ -179,8 +187,8 @@ typedef struct uct_cxi_rdzv_op {
     uint32_t          length;
     /* This op's index in iface->rdzv.ops[] */
     uint8_t           id;
-    /* 0 once freed, guarding against a stale or duplicate C_EVENT_GET */
-    uint8_t           valid;
+    /* UCT_CXI_RDZV_WAIT_xx still to come */
+    uint8_t           wait;
 } uct_cxi_rdzv_op_t;
 
 /*

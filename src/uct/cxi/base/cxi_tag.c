@@ -2780,6 +2780,18 @@ ucs_status_t uct_cxi_ep_tag_eager_zcopy(uct_ep_h tl_ep, uct_tag_t tag,
 
 /* Rendezvous ops. */
 
+/* \a event of \a rop has come; free its id after the last one. */
+static UCS_F_ALWAYS_INLINE void uct_cxi_rdzv_op_done(uct_cxi_iface_t *iface,
+                                                     uct_cxi_rdzv_op_t *rop,
+                                                     uint8_t event)
+{
+    ucs_assert(rop->wait & event);
+    rop->wait ^= event;
+    if (rop->wait == 0) {
+        uct_cxi_rdzv_id_free(iface, rop->id);
+    }
+}
+
 /*
  * Handler for a rendezvous Put's own local C_EVENT_ACK (C_CMD_RENDEZVOUS_PUT
  * raises it despite event_send_disable, as libfabric expects). On success this
@@ -2793,11 +2805,12 @@ void uct_cxi_rdzv_put_ack_comp(uct_cxi_send_op_t *op, ucs_status_t status)
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(rop->op.ep);
 
     if (ucs_likely(status == UCS_OK)) {
+        uct_cxi_rdzv_op_done(iface, rop, UCT_CXI_RDZV_WAIT_ACK);
         return;
     }
 
     ucs_error("cxi tag rndv put ack failed: %s", ucs_status_string(status));
-    rop->valid = 0;
+    rop->wait = 0;
     uct_cxi_rdzv_id_free(iface, rop->id);
     if (rop->comp != NULL) {
         uct_invoke_completion(rop->comp, status);
@@ -2899,7 +2912,7 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
     rop->comp   = comp;
     rop->length = (uint32_t)length;
     rop->id     = (uint8_t)id;
-    rop->valid  = 1;
+    rop->wait   = UCT_CXI_RDZV_WAIT_ACK | UCT_CXI_RDZV_WAIT_GET;
 
     uct_cxi_tag_dma_init(ep, iface, C_CMD_RENDEZVOUS_PUT, memh->cxi_md->lac,
                          tag, &rop->op, &cmd);
@@ -2912,7 +2925,7 @@ uct_cxi_ep_tag_rndv_zcopy(uct_ep_h tl_ep, uct_tag_t tag, const void *header,
 
     status = uct_cxi_ep_dma_post(ep, iface, &cmd, "tag_rndv_zcopy");
     if (ucs_unlikely(status != UCS_OK)) {
-        rop->valid = 0;
+        rop->wait = 0;
         uct_cxi_rdzv_id_free(iface, id);
         return UCS_STATUS_PTR(status);
     }
@@ -2937,8 +2950,7 @@ ucs_status_t uct_cxi_ep_tag_rndv_cancel(uct_ep_h tl_ep, void *op)
     uct_cxi_iface_t *iface = uct_cxi_ep_iface(ep);
     uct_cxi_rdzv_op_t *rop = (uct_cxi_rdzv_op_t*)op;
 
-    rop->valid = 0;
-    uct_cxi_rdzv_id_free(iface, rop->id);
+    uct_cxi_rdzv_op_done(iface, rop, UCT_CXI_RDZV_WAIT_GET);
     return UCS_OK;
 }
 
@@ -2964,16 +2976,15 @@ void uct_cxi_iface_tag_handle_rdzv_get(uct_cxi_iface_t *iface,
     }
 
     if ((id >= UCT_CXI_RDZV_MAX_OUTSTANDING_MAX) ||
-        !iface->rdzv.ops[id].valid) {
+        !(iface->rdzv.ops[id].wait & UCT_CXI_RDZV_WAIT_GET)) {
         ucs_trace("cxi tag rndv got stale id %u: no matching outstanding "
                   "rndv_zcopy, already cancelled?",
                   id);
         return;
     }
 
-    rop        = &iface->rdzv.ops[id];
-    rop->valid = 0;
-    uct_cxi_rdzv_id_free(iface, id);
+    rop = &iface->rdzv.ops[id];
+    uct_cxi_rdzv_op_done(iface, rop, UCT_CXI_RDZV_WAIT_GET);
     status = uct_cxi_rc_to_status(cxi_event_rc(event));
     ucs_trace("cxi tag rndv got id %u len %u rc %d", id, rop->length,
               cxi_event_rc(event));
