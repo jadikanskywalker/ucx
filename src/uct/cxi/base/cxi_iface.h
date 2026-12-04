@@ -620,15 +620,6 @@ struct uct_cxi_iface {
          * max_bcopy) */
         size_t               max_msg;
         uct_cxi_pte_fc_t     fc;
-        /* A buffer's Put events can arrive in another order than the NIC
-         * placed the messages in. They are processed in placement order:
-         * next[buf] is the offset the next one starts at, and early[buf] holds
-         * those ahead of it, sorted by offset. Buffers are independent. */
-        uint64_t             next[UCT_CXI_AM_RX_NUM_BUFS_MAX];
-        ucs_list_link_t      early[UCT_CXI_AM_RX_NUM_BUFS_MAX];
-        ucs_mpool_t          early_mp;
-        /* Events that had to wait */
-        uint64_t             num_early;
     } am;
 
 #ifndef UCT_CXI_DISABLE_FC
@@ -778,12 +769,6 @@ uct_cxi_ring_le_init(struct c_target_cmd *le, const struct cxil_pte *pte,
     le->buffer_id            = (uint16_t)buf_idx;
     le->ignore_bits          = UINT64_MAX;
 }
-
-/* For tests: process \a event as an AM Put read from the RX event queue */
-BEGIN_C_DECLS
-void uct_cxi_iface_test_am_put(uct_cxi_iface_t *iface,
-                               const union c_event *event);
-END_C_DECLS
 
 UCS_CLASS_DECLARE(uct_cxi_iface_t, uct_md_h, uct_worker_h,
                   const uct_iface_params_t*, const uct_iface_config_t*)
