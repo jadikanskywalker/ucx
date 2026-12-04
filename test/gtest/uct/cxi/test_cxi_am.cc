@@ -23,6 +23,7 @@
 
 #include "test_cxi_am.h"
 
+#include <uct/cxi/base/cxi_am.h>
 #include <uct/cxi/base/cxi_ep.h>
 #include <uct/cxi/base/cxi_iface.h>
 #include <uct/cxi/base/cxi_md.h>
@@ -930,6 +931,341 @@ UCS_TEST_P(test_cxi_am_small_ring, ring_wraps) {
     dereg(sender(), memh);
 }
 
+/*
+ * Put events fed to the iface by hand, over messages the test wrote into the
+ * receive buffers itself, so that the order they are read in is chosen.
+ */
+class test_cxi_am_inorder : public test_cxi_am_base {
+protected:
+    static const uint8_t AM_ID = 6;
+
+    void init() override
+    {
+        /* The made-up events have no sender to return credits to */
+        modify_config("CXI_FC_ENABLE", "n");
+        test_cxi_am_base::init();
+    }
+
+    static ucs_status_t
+    record(void *arg, void *data, size_t length, unsigned flags)
+    {
+        const uint8_t *p = static_cast<const uint8_t*>(data);
+
+        static_cast<std::vector<std::vector<uint8_t>>*>(arg)->emplace_back(
+                p, p + length);
+        return UCS_OK;
+    }
+
+    uct_cxi_iface_t *rx_iface()
+    {
+        return ucs_derived_of(receiver().iface(), uct_cxi_iface_t);
+    }
+
+    uint8_t *at(unsigned buf, size_t offset)
+    {
+        return rx_iface()->am.rx_base + buf * rx_iface()->am.buf_size + offset;
+    }
+
+    /* The Put of @a length bytes at @a offset of buffer @a buf, with
+     * @a hdr_len bytes of @a hdr carried in the command */
+    void put(unsigned buf, size_t offset, size_t length, uint64_t hdr = 0,
+             unsigned hdr_len = 0)
+    {
+        uct_cxi_iface_t *iface = rx_iface();
+        union c_event event;
+
+        memset(&event, 0, sizeof(event));
+        event.tgt_long.ptlte_index = iface->am.pte->ptn;
+        event.tgt_long.buffer_id   = buf;
+        event.tgt_long.return_code = C_RC_OK;
+        event.tgt_long.start       = (uintptr_t)at(buf, offset) +
+                                     iface->am.rx_mh.iova_offset;
+        event.tgt_long.mlength     = length;
+        event.tgt_long.rlength     = length;
+        event.tgt_long.match_bits  = AM_ID;
+        if (hdr_len > 0) {
+            event.tgt_long.match_bits   |= UCT_CXI_AM_HDR_FLAG;
+            event.tgt_long.header_data   = hdr;
+            event.tgt_long.remote_offset = hdr_len;
+        }
+
+        uct_cxi_iface_test_am_put(iface, &event);
+    }
+};
+
+UCS_TEST_P(test_cxi_am_inorder, early_events_wait_for_their_buffer) {
+    const uint64_t hdr = 0x1122334455667788ull;
+    std::vector<std::vector<uint8_t>> got;
+
+    ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), AM_ID, record,
+                                           &got, 0));
+
+    /* Buffer 0: three messages back to back. Buffer 1: one. */
+    memset(at(0, 8), 0xa0, 100);
+    memset(at(0, 108), 0xa1, 100);
+    memset(at(0, 208), 0xa2, 100);
+    memset(at(1, 8), 0xb0, 50);
+
+    put(0, 208, 100);
+    put(0, 108, 100, hdr, sizeof(hdr));
+    EXPECT_EQ(0u, got.size()) << "delivered ahead of an earlier message";
+    EXPECT_EQ(0xa0, *at(0, 107)) << "header written over a waiting message";
+
+    /* Buffers do not wait for each other */
+    put(1, 8, 50);
+    ASSERT_EQ(1u, got.size());
+    EXPECT_EQ(std::vector<uint8_t>(50, 0xb0), got[0]);
+
+    put(0, 8, 100);
+    ASSERT_EQ(4u, got.size());
+    EXPECT_EQ(std::vector<uint8_t>(100, 0xa0), got[1]);
+    ASSERT_EQ(sizeof(hdr) + 100, got[2].size());
+    EXPECT_EQ(0, memcmp(got[2].data(), &hdr, sizeof(hdr)));
+    EXPECT_EQ(0xa1, got[2].back());
+    EXPECT_EQ(std::vector<uint8_t>(100, 0xa2), got[3]);
+    EXPECT_EQ(2u, rx_iface()->am.num_early);
+    EXPECT_EQ(308u, rx_iface()->am.next[0]);
+}
+
+/* A header with no payload takes no room in the buffer: it does not wait, and
+ * nothing is written in front of where it points. */
+UCS_TEST_P(test_cxi_am_inorder, header_only_leaves_the_buffer_alone) {
+    const uint64_t hdr = 0x0102030405060708ull;
+    std::vector<std::vector<uint8_t>> got;
+
+    ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), AM_ID, record,
+                                           &got, 0));
+    memset(at(0, 8), 0xa0, 100);
+
+    put(0, 108, 0, hdr, sizeof(hdr));
+    ASSERT_EQ(1u, got.size());
+    ASSERT_EQ(sizeof(hdr), got[0].size());
+    EXPECT_EQ(0, memcmp(got[0].data(), &hdr, sizeof(hdr)));
+    EXPECT_EQ(0xa0, *at(0, 107));
+    EXPECT_EQ(8u, rx_iface()->am.next[0]);
+}
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_am_inorder, cxi)
+
+/*
+ * Large payload-only messages mixed with small ones whose header travels in the
+ * command, which the receiver writes in front of the payload: nothing may be
+ * damaged, whatever order the Put events come in.
+ */
+class test_cxi_am_order : public test_cxi_am_base {
+protected:
+    static const uint8_t LARGE_ID = 4;
+    static const uint8_t SMALL_ID = 5;
+    static const size_t SMALL_LEN = 8;
+    static const uint64_t MAGIC   = 0xC0DEull << 48;
+
+    struct rx_t {
+        size_t   large_len;
+        uint64_t large;
+        uint64_t small;
+        uint64_t large_bad;
+        uint64_t small_bad;
+    };
+
+    static uint8_t byte_at(uint64_t seq, size_t k)
+    {
+        return (uint8_t)(seq * 31 + k * 7 + 3);
+    }
+
+    static ucs_status_t
+    large_handler(void *arg, void *data, size_t length, unsigned flags)
+    {
+        rx_t *rx         = static_cast<rx_t*>(arg);
+        const uint8_t *p = static_cast<const uint8_t*>(data);
+        uint64_t seq;
+        size_t k;
+
+        rx->large++;
+        if (length != rx->large_len) {
+            rx->large_bad++;
+            return UCS_OK;
+        }
+
+        memcpy(&seq, p, sizeof(seq));
+        for (k = sizeof(seq); k < length; k++) {
+            if (p[k] != byte_at(seq, k)) {
+                rx->large_bad++;
+                break;
+            }
+        }
+
+        return UCS_OK;
+    }
+
+    static ucs_status_t
+    small_handler(void *arg, void *data, size_t length, unsigned flags)
+    {
+        rx_t *rx         = static_cast<rx_t*>(arg);
+        const uint8_t *p = static_cast<const uint8_t*>(data);
+        uint64_t hdr;
+        size_t k;
+
+        rx->small++;
+        if (length != sizeof(hdr) + SMALL_LEN) {
+            rx->small_bad++;
+            return UCS_OK;
+        }
+
+        memcpy(&hdr, p, sizeof(hdr));
+        if ((hdr >> 48) != (MAGIC >> 48)) {
+            rx->small_bad++;
+            return UCS_OK;
+        }
+
+        for (k = 0; k < SMALL_LEN; k++) {
+            if (p[sizeof(hdr) + k] != byte_at(0, k)) {
+                rx->small_bad++;
+                break;
+            }
+        }
+
+        return UCS_OK;
+    }
+
+    void progress_all()
+    {
+        for (auto &e : m_entities) {
+            uct_iface_progress(e->iface());
+        }
+    }
+
+    /* Post, retrying while out of resources */
+    template<typename Post> bool post(const Post &op)
+    {
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(10.0);
+        ucs_status_t status;
+
+        while ((status = op()) == UCS_ERR_NO_RESOURCE) {
+            if (ucs_get_time() > deadline) {
+                return false;
+            }
+            progress_all();
+        }
+
+        EXPECT_TRUE((status == UCS_OK) || (status == UCS_INPROGRESS))
+                << ucs_status_string(status);
+        return !UCS_STATUS_IS_ERR(status);
+    }
+
+    /* Rounds of @a batch (large, small) pairs, from two ifaces or from one */
+    void
+    run(bool two_senders, size_t large_len, unsigned rounds, unsigned batch)
+    {
+        rx_t rx = {};
+
+        rx.large_len = large_len;
+        ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), LARGE_ID,
+                                               large_handler, &rx, 0));
+        ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), SMALL_ID,
+                                               small_handler, &rx, 0));
+
+        entity *other = &sender();
+        if (two_senders) {
+            m_entities.push_back(uct_test::create_entity(0));
+            other = m_entities.back();
+        }
+
+        cxi_connect(sender(), 0, receiver());
+        if (two_senders) {
+            cxi_connect(*other, 0, receiver());
+        }
+
+        std::vector<uint8_t> large(large_len * batch);
+        std::vector<uint8_t> small(SMALL_LEN);
+        for (size_t k = 0; k < SMALL_LEN; k++) {
+            small[k] = byte_at(0, k);
+        }
+        uct_mem_h large_memh = reg(sender(), large.data(), large.size());
+        uct_mem_h small_memh = reg(*other, small.data(), small.size());
+
+        uint64_t sent       = 0;
+        ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(120.0);
+
+        for (unsigned r = 0; (r < rounds) && (ucs_get_time() < deadline); r++) {
+            for (unsigned i = 0; i < batch; i++, sent++) {
+                uint8_t *buf = &large[i * large_len];
+
+                memcpy(buf, &sent, sizeof(sent));
+                for (size_t k = sizeof(sent); k < large_len; k++) {
+                    buf[k] = byte_at(sent, k);
+                }
+            }
+
+            uint64_t seq = sent - batch;
+            for (unsigned i = 0; i < batch; i++, seq++) {
+                uct_iov_t liov = {&large[i * large_len], large_len, large_memh,
+                                  0, 1};
+                uct_iov_t siov = {small.data(), SMALL_LEN, small_memh, 0, 1};
+                uint64_t hdr   = MAGIC | seq;
+
+                ASSERT_TRUE(post([&]() {
+                    return uct_ep_am_zcopy(sender().ep(0), LARGE_ID, NULL, 0,
+                                           &liov, 1, 0, NULL);
+                }));
+                ASSERT_TRUE(post([&]() {
+                    return uct_ep_am_zcopy(other->ep(0), SMALL_ID, &hdr,
+                                           sizeof(hdr), &siov, 1, 0, NULL);
+                }));
+            }
+
+            /* The large buffers are reused: wait for delivery and ACKs */
+            ucs_time_t until = ucs_get_time() + ucs_time_from_sec(10.0);
+            while (((rx.large < sent) || (rx.small < sent)) &&
+                   (ucs_get_time() < until)) {
+                progress_all();
+            }
+            ASSERT_EQ(sent, rx.large);
+            ASSERT_EQ(sent, rx.small);
+            flush_ep(sender(), sender().ep(0));
+            if (two_senders) {
+                flush_ep(*other, other->ep(0));
+            }
+        }
+
+        const uct_cxi_iface_t *iface = ucs_derived_of(receiver().iface(),
+                                                      uct_cxi_iface_t);
+
+        UCS_TEST_MESSAGE << "senders=" << (two_senders ? 2 : 1)
+                         << " large=" << large_len << " pairs=" << sent
+                         << " early_events=" << iface->am.num_early
+                         << " large_bad=" << rx.large_bad
+                         << " small_bad=" << rx.small_bad;
+
+        EXPECT_EQ(0u, rx.large_bad) << "large messages damaged";
+        EXPECT_EQ(0u, rx.small_bad) << "small messages damaged";
+
+        dereg(sender(), large_memh);
+        dereg(*other, small_memh);
+    }
+};
+
+UCS_TEST_P(test_cxi_am_order, two_senders_24k) {
+    run(true, 24000, 500, 16);
+}
+
+UCS_TEST_P(test_cxi_am_order, two_senders_8k) {
+    run(true, 8192, 500, 16);
+}
+
+UCS_TEST_P(test_cxi_am_order, two_senders_1k) {
+    run(true, 1024, 500, 16);
+}
+
+UCS_TEST_P(test_cxi_am_order, one_sender_24k) {
+    run(false, 24000, 500, 16);
+}
+
+/* Control: one pair in flight at a time */
+UCS_TEST_P(test_cxi_am_order, one_pair_at_a_time) {
+    run(true, 24000, 500, 1);
+}
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_am_order, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_am, cxi)
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_am_small_ring, cxi)
 
