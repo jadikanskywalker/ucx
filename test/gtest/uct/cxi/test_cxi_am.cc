@@ -23,6 +23,7 @@
 
 #include "test_cxi_am.h"
 
+#include <uct/cxi/base/cxi_am.h>
 #include <uct/cxi/base/cxi_ep.h>
 #include <uct/cxi/base/cxi_iface.h>
 #include <uct/cxi/base/cxi_md.h>
@@ -928,6 +929,195 @@ UCS_TEST_P(test_cxi_am_small_ring, ring_wraps) {
 
     flush_ep(sender(), ep);
     dereg(sender(), memh);
+}
+
+/*
+ * Put events fed to the iface by hand, over messages the test wrote into the
+ * receive buffers itself, so that the order they are read in is chosen.
+ */
+class test_cxi_am_inorder : public test_cxi_am_base {
+protected:
+    static const uint8_t AM_ID = 6;
+
+    void init() override
+    {
+        /* The made-up events have no sender to return credits to */
+        modify_config("CXI_FC_ENABLE", "n");
+        test_cxi_am_base::init();
+    }
+
+    static ucs_status_t
+    record(void *arg, void *data, size_t length, unsigned flags)
+    {
+        const uint8_t *p = static_cast<const uint8_t*>(data);
+
+        static_cast<std::vector<std::vector<uint8_t>>*>(arg)->emplace_back(
+                p, p + length);
+        return UCS_OK;
+    }
+
+    uct_cxi_iface_t *rx_iface()
+    {
+        return ucs_derived_of(receiver().iface(), uct_cxi_iface_t);
+    }
+
+    uint8_t *at(unsigned buf, size_t offset)
+    {
+        return rx_iface()->am.rx_base + buf * rx_iface()->am.buf_size + offset;
+    }
+
+    /* The Put of @a length bytes at @a offset of buffer @a buf, with
+     * @a hdr_len bytes of @a hdr carried in the command */
+    void put(unsigned buf, size_t offset, size_t length, uint64_t hdr = 0,
+             unsigned hdr_len = 0)
+    {
+        uct_cxi_iface_t *iface = rx_iface();
+        union c_event event;
+
+        memset(&event, 0, sizeof(event));
+        event.tgt_long.ptlte_index = iface->am.pte->ptn;
+        event.tgt_long.buffer_id   = buf;
+        event.tgt_long.return_code = C_RC_OK;
+        event.tgt_long.start       = (uintptr_t)at(buf, offset) +
+                                     iface->am.rx_mh.iova_offset;
+        event.tgt_long.mlength     = length;
+        event.tgt_long.rlength     = length;
+        event.tgt_long.match_bits  = AM_ID;
+        if (hdr_len > 0) {
+            event.tgt_long.match_bits   |= UCT_CXI_AM_HDR_FLAG;
+            event.tgt_long.header_data   = hdr;
+            event.tgt_long.remote_offset = hdr_len;
+        }
+
+        uct_cxi_iface_test_am_put(iface, &event);
+    }
+};
+
+UCS_TEST_P(test_cxi_am_inorder, early_events_wait_for_their_buffer) {
+    const uint64_t hdr = 0x1122334455667788ull;
+    std::vector<std::vector<uint8_t>> got;
+
+    ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), AM_ID, record,
+                                           &got, 0));
+
+    /* Buffer 0: three messages back to back. Buffer 1: one. */
+    memset(at(0, 8), 0xa0, 100);
+    memset(at(0, 108), 0xa1, 100);
+    memset(at(0, 208), 0xa2, 100);
+    memset(at(1, 8), 0xb0, 50);
+
+    put(0, 208, 100);
+    put(0, 108, 100, hdr, sizeof(hdr));
+    EXPECT_EQ(0u, got.size()) << "delivered ahead of an earlier message";
+    EXPECT_EQ(0xa0, *at(0, 107)) << "header written over a waiting message";
+
+    /* Buffers do not wait for each other */
+    put(1, 8, 50);
+    ASSERT_EQ(1u, got.size());
+    EXPECT_EQ(std::vector<uint8_t>(50, 0xb0), got[0]);
+
+    put(0, 8, 100);
+    ASSERT_EQ(4u, got.size());
+    EXPECT_EQ(std::vector<uint8_t>(100, 0xa0), got[1]);
+    ASSERT_EQ(sizeof(hdr) + 100, got[2].size());
+    EXPECT_EQ(0, memcmp(got[2].data(), &hdr, sizeof(hdr)));
+    EXPECT_EQ(0xa1, got[2].back());
+    EXPECT_EQ(std::vector<uint8_t>(100, 0xa2), got[3]);
+    EXPECT_EQ(308u, rx_iface()->am.bufs[0].next);
+}
+
+/* A header with no payload takes no room in the buffer: it does not wait, and
+ * nothing is written in front of where it points. */
+UCS_TEST_P(test_cxi_am_inorder, header_only_leaves_the_buffer_alone) {
+    const uint64_t hdr = 0x0102030405060708ull;
+    std::vector<std::vector<uint8_t>> got;
+
+    ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), AM_ID, record,
+                                           &got, 0));
+    memset(at(0, 8), 0xa0, 100);
+
+    put(0, 108, 0, hdr, sizeof(hdr));
+    ASSERT_EQ(1u, got.size());
+    ASSERT_EQ(sizeof(hdr), got[0].size());
+    EXPECT_EQ(0, memcmp(got[0].data(), &hdr, sizeof(hdr)));
+    EXPECT_EQ(0xa0, *at(0, 107));
+    EXPECT_EQ(8u, rx_iface()->am.bufs[0].next);
+}
+
+_UCT_INSTANTIATE_TEST_CASE(test_cxi_am_inorder, cxi)
+
+/*
+ * Two senders interleave large messages with small ones whose header travels in
+ * the command and is written in front of their data, possibly right after a
+ * large one: no large message may be damaged by it.
+ */
+UCS_TEST_P(test_cxi_am, command_header_between_two_senders) {
+    static const unsigned PAIRS = 5000;
+    static const uint64_t HDR   = UINT64_MAX;
+    ring_wrap_rx_t rx           = {{0, 0, 0}, 0};
+    unsigned headers            = 0;
+
+    m_entities.push_back(uct_test::create_entity(0));
+    entity &other = *m_entities.back();
+
+    ASSERT_UCS_OK(uct_iface_set_am_handler(receiver().iface(), 3,
+                                           ring_wrap_zcopy_handler, &rx, 0));
+    ASSERT_UCS_OK(uct_iface_set_am_handler(
+            receiver().iface(), 4,
+            [](void *arg, void *data, size_t length, unsigned flags) {
+                ++*static_cast<unsigned*>(arg);
+                return UCS_OK;
+            },
+            &headers, 0));
+    cxi_connect(sender(), 0, receiver());
+    cxi_connect(other, 0, receiver());
+
+    std::vector<uint8_t> zbuf(RING_WRAP_MAX);
+    for (size_t k = 0; k < zbuf.size(); k++) {
+        zbuf[k] = ring_wrap_zcopy_byte(k);
+    }
+    uct_mem_h memh       = reg(sender(), zbuf.data(), zbuf.size());
+    uct_mem_h other_memh = reg(other, zbuf.data(), zbuf.size());
+    uct_iov_t large      = {zbuf.data(), zbuf.size(), memh, 0, 1};
+    uct_iov_t small      = {zbuf.data(), sizeof(HDR), other_memh, 0, 1};
+
+    auto progress_all   = [&]() {
+        for (auto &e : m_entities) {
+            uct_iface_progress(e->iface());
+        }
+    };
+    ucs_time_t deadline = ucs_get_time() + ucs_time_from_sec(60.0);
+    unsigned i;
+
+    /* Progress only when out of resources, to keep many sends in flight */
+    for (i = 0; (i < 2 * PAIRS) && (ucs_get_time() < deadline);) {
+        ucs_status_t st = (i % 2 == 0) ?
+                                  uct_ep_am_zcopy(sender().ep(0), 3, NULL, 0,
+                                                  &large, 1, 0, NULL) :
+                                  uct_ep_am_zcopy(other.ep(0), 4, &HDR,
+                                                  sizeof(HDR), &small, 1, 0,
+                                                  NULL);
+        if (st == UCS_ERR_NO_RESOURCE) {
+            progress_all();
+        } else {
+            ASSERT_FALSE(UCS_STATUS_IS_ERR(st)) << ucs_status_string(st);
+            i++;
+        }
+    }
+    ASSERT_EQ(2 * PAIRS, i) << "could not send everything in time";
+
+    while (((rx.received[RING_WRAP_ZCOPY] < PAIRS) || (headers < PAIRS)) &&
+           (ucs_get_time() < deadline)) {
+        progress_all();
+    }
+    EXPECT_EQ(PAIRS, rx.received[RING_WRAP_ZCOPY]);
+    EXPECT_EQ(PAIRS, headers);
+    EXPECT_EQ(0u, rx.bad) << "messages that arrived damaged";
+
+    flush_ep(sender(), sender().ep(0));
+    flush_ep(other, other.ep(0));
+    dereg(sender(), memh);
+    dereg(other, other_memh);
 }
 
 _UCT_INSTANTIATE_TEST_CASE(test_cxi_am, cxi)

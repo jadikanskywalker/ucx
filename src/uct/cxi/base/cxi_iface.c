@@ -508,6 +508,30 @@ ucs_status_t uct_cxi_iface_pte_enable(uct_cxi_iface_t *iface,
 }
 
 
+/* An AM Put event read ahead of an earlier one of its buffer */
+typedef struct {
+    ucs_list_link_t list;
+    uint64_t        offset;
+    union c_event   event;
+} uct_cxi_am_early_t;
+
+static ucs_status_t uct_cxi_iface_am_early_init(uct_cxi_iface_t *self)
+{
+    ucs_mpool_params_t mp_params;
+    unsigned i;
+
+    for (i = 0; i < UCT_CXI_AM_RX_NUM_BUFS_MAX; i++) {
+        ucs_list_head_init(&self->am.bufs[i].early);
+    }
+
+    ucs_mpool_params_reset(&mp_params);
+    mp_params.elem_size       = sizeof(uct_cxi_am_early_t);
+    mp_params.elems_per_chunk = 64;
+    mp_params.ops             = &uct_cxi_host_mpool_ops;
+    mp_params.name            = "cxi-am-early";
+    return ucs_mpool_init(&mp_params, &self->am.early_mp);
+}
+
 /*
  * Append one PRIORITY LE for AM receive buffer \a buf_idx. min_free unlinks the
  * buffer once less than the largest message is left, so the next Put fits.
@@ -527,6 +551,8 @@ uct_cxi_iface_post_am_le(uct_cxi_iface_t *self, int buf_idx, int restart_seq)
     le.start    = uct_cxi_mem_iova(&self->am.rx_mh, buf) + sizeof(uint64_t);
     le.length   = self->am.buf_size - sizeof(uint64_t);
     le.min_free = self->am.max_msg;
+
+    self->am.bufs[buf_idx].next = sizeof(uint64_t);
 
     status = uct_cxi_iface_tgt_post(self, &le);
     if (ucs_unlikely(UCS_STATUS_IS_ERR(status))) {
@@ -1286,6 +1312,11 @@ UCS_CLASS_INIT_FUNC(uct_cxi_iface_t, uct_md_h md, uct_worker_h worker,
              "events",
              self->am.num_bufs, self->am.buf_size, self->am.max_msg,
              self->rx_eq.num_events);
+    status = uct_cxi_iface_am_early_init(self);
+    if (status != UCS_OK) {
+        goto err_unmap_get_short;
+    }
+
     self->am.rx_base = NULL;
     {
         size_t total = self->am.num_bufs * self->am.buf_size;
@@ -1375,6 +1406,8 @@ err_am_rx_bufs:
         ucs_free(self->am.rx_base);
         self->am.rx_base = NULL;
     }
+    ucs_mpool_cleanup(&self->am.early_mp, 0);
+err_unmap_get_short:
     uct_cxi_do_unmap(&self->tx.get_short_mh);
 err_free_get_short_buf:
     ucs_free(self->tx.get_short_buf);
@@ -1455,6 +1488,7 @@ static UCS_CLASS_CLEANUP_FUNC(uct_cxi_iface_t)
     uct_cxi_iface_close_am_pte(self);
     uct_cxi_do_unmap(&self->am.rx_mh);
     ucs_free(self->am.rx_base);
+    ucs_mpool_cleanup(&self->am.early_mp, 0);
 
     uct_cxi_do_unmap(&self->tx.get_short_mh);
     ucs_free(self->tx.get_short_buf);
@@ -2061,6 +2095,7 @@ uct_cxi_iface_rx_am(uct_cxi_iface_t *iface, const union c_event *event)
         void *data   = (void*)(uintptr_t)(event->tgt_long.start -
                                           iface->am.rx_mh.iova_offset);
         uint32_t len = event->tgt_long.mlength;
+        uint64_t hdr;
 
         if (ucs_unlikely(event->tgt_long.match_bits &
                          UCT_CXI_RNDV_HDR_ANNOUNCE_FLAG)) {
@@ -2068,12 +2103,17 @@ uct_cxi_iface_rx_am(uct_cxi_iface_t *iface, const union c_event *event)
             uct_cxi_iface_handle_rndv_hdr_announce(iface, event, data, len);
         } else {
             if (event->tgt_long.match_bits & UCT_CXI_AM_HDR_FLAG) {
-                uint64_t hdr     = event->tgt_long.header_data;
                 unsigned hdr_len = (unsigned)event->tgt_long.remote_offset;
 
+                hdr = event->tgt_long.header_data;
                 ucs_assert(hdr_len <= sizeof(hdr));
-                data = (uint8_t*)data - hdr_len;
-                memcpy(data, &hdr, hdr_len);
+                if (len == 0) {
+                    /* The bytes in front may be an undelivered message */
+                    data = &hdr;
+                } else {
+                    data = (uint8_t*)data - hdr_len;
+                    memcpy(data, &hdr, hdr_len);
+                }
                 len += hdr_len;
             }
 
@@ -2096,15 +2136,111 @@ uct_cxi_iface_rx_am(uct_cxi_iface_t *iface, const union c_event *event)
 #endif
 
     if (ucs_unlikely(event->tgt_long.auto_unlinked)) {
-        /* This Put retired the buffer (min_free). EQ delivery is ordered, so it
-         * is the buffer's last Put: repost it here. */
+        /* This Put retired the buffer (min_free). Puts are processed in
+         * placement order, so it is the buffer's last one: repost it here. */
         uct_cxi_iface_post_am_le(iface, (int)event->tgt_long.buffer_id, 1);
     }
 }
 
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_iface_am_deliver(uct_cxi_iface_t *iface, const union c_event *event)
+{
+    if (ucs_unlikely(event->tgt_long.return_code != C_RC_OK)) {
+        uct_cxi_iface_am_put_failed(iface, event);
+    } else {
+        uct_cxi_iface_rx_am(iface, event);
+    }
+}
+
+/* Queue \a event, of a message at \a offset, until the earlier ones are in */
+static UCS_F_NOINLINE void uct_cxi_iface_am_defer(uct_cxi_iface_t *iface,
+                                                  const union c_event *event,
+                                                  uint64_t offset)
+{
+    unsigned idx = event->tgt_long.buffer_id;
+    uct_cxi_am_early_t *early, *pos;
+
+    ucs_assert(offset > iface->am.bufs[idx].next);
+
+    early = ucs_mpool_get(&iface->am.early_mp);
+    if (ucs_unlikely(early == NULL)) {
+        ucs_fatal("cxi %p: no memory to hold an early AM event", iface);
+    }
+
+    early->offset = offset;
+    /* An event is only as long as its type, not as the union */
+    memcpy(&early->event.tgt_long, &event->tgt_long, sizeof(event->tgt_long));
+
+    /* Stops at the head, so appends, if no offset is larger */
+    ucs_list_for_each(pos, &iface->am.bufs[idx].early, list) {
+        if (pos->offset > offset) {
+            break;
+        }
+    }
+    ucs_list_add_tail(&pos->list, &early->list);
+}
+
+/* Process the queued events of buffer \a idx that now follow without a gap */
+static UCS_F_NOINLINE void
+uct_cxi_iface_am_drain(uct_cxi_iface_t *iface, unsigned idx)
+{
+    ucs_list_link_t *head = &iface->am.bufs[idx].early;
+    uct_cxi_am_early_t *early;
+
+    while (!ucs_list_is_empty(head)) {
+        early = ucs_list_head(head, uct_cxi_am_early_t, list);
+        if (early->offset != iface->am.bufs[idx].next) {
+            break;
+        }
+
+        ucs_list_del(&early->list);
+        iface->am.bufs[idx].next += early->event.tgt_long.mlength;
+        uct_cxi_iface_am_deliver(iface, &early->event);
+        ucs_mpool_put(early);
+    }
+}
+
 /*
- * RX, C_EVENT_PUT: ptl_list tells the tag PTE's LE populations apart; a failed
- * Put on another PTE reports its rc; the rest are AMs.
+ * A Put event of the AM PTE. A message is processed only after the ones before
+ * it in its buffer, as its header is written over their end and the last one
+ * reposts the buffer.
+ */
+static UCS_F_ALWAYS_INLINE void
+uct_cxi_iface_am_put(uct_cxi_iface_t *iface, const union c_event *event)
+{
+    unsigned idx = event->tgt_long.buffer_id;
+    uint64_t offset;
+
+    /* No payload, nothing placed: no order to keep */
+    if (ucs_unlikely(event->tgt_long.mlength == 0)) {
+        uct_cxi_iface_am_deliver(iface, event);
+        return;
+    }
+
+    offset = event->tgt_long.start - iface->am.rx_mh.iova_offset -
+             (uintptr_t)iface->am.rx_base - (idx * iface->am.buf_size);
+    if (ucs_unlikely(offset != iface->am.bufs[idx].next)) {
+        uct_cxi_iface_am_defer(iface, event, offset);
+        return;
+    }
+
+    /* Advance before delivery, which resets it on a repost */
+    iface->am.bufs[idx].next += event->tgt_long.mlength;
+    uct_cxi_iface_am_deliver(iface, event);
+    if (ucs_unlikely(!ucs_list_is_empty(&iface->am.bufs[idx].early))) {
+        uct_cxi_iface_am_drain(iface, idx);
+    }
+}
+
+void uct_cxi_iface_test_am_put(uct_cxi_iface_t *iface,
+                               const union c_event *event)
+{
+    uct_cxi_iface_am_put(iface, event);
+}
+
+/*
+ * RX, C_EVENT_PUT: ptl_list tells the tag PTE's LE populations apart; the rest
+ * are AMs, or failed Puts.
  */
 static UCS_F_ALWAYS_INLINE void
 uct_cxi_iface_rx_put(uct_cxi_iface_t *iface, const union c_event *event)
@@ -2121,10 +2257,10 @@ uct_cxi_iface_rx_put(uct_cxi_iface_t *iface, const union c_event *event)
         } else {
             uct_cxi_iface_tag_handle_eager_match(iface, event);
         }
-    } else if (ucs_unlikely(event->tgt_long.return_code != C_RC_OK)) {
-        uct_cxi_iface_am_put_failed(iface, event);
+    } else if (ucs_likely(event->tgt_long.ptlte_index == iface->am.pte->ptn)) {
+        uct_cxi_iface_am_put(iface, event);
     } else {
-        uct_cxi_iface_rx_am(iface, event);
+        uct_cxi_iface_am_deliver(iface, event);
     }
 }
 
